@@ -19,6 +19,9 @@ const COLLAPSED_WIDTH = 42;
 // Every row's text and icons start and end this far from the sidebar's edges, as its footer's.
 const INSET = 16;
 const ICONS = "mods/workspace-chrome";
+// A row's title as large as the terminals' text (herdr's 14px), the line under it a step smaller.
+const TITLE_SIZE = 14;
+const META_SIZE = 12;
 
 export default class Tree extends View {
   init(_props, cx) {
@@ -213,8 +216,8 @@ function agentRow(t, row, cacheExpiresAt) {
     .child(agentIcon(t, row))
     .child(v_flex().flex_1().min_w(0)
       .child(h_flex().h(22).gap(8).items_center()
-        .child(div().id(`tree-title-${row.key}`).flex_1().min_w(0).truncate().text_size(13)
-          .text_color(recedes ? t.muted : t.foreground).when(!recedes, (d) => d.font_medium())
+        .child(div().id(`tree-title-${row.key}`).flex_1().min_w(0).truncate().text_size(TITLE_SIZE)
+          .text_color(recedes ? receded(t) : t.foreground)
           .tooltip(`${agentTitle(agent)} · ${row.spaceName} › ${agent.tab_name}`)
           .child(withoutTicket(agentTitle(agent), row.branch)))
         .when(agent.pinned, (el) => el.child(svg(`${ICONS}/pin.svg`).size(11).flex_none().text_color(t.dim)))
@@ -274,8 +277,8 @@ function cacheMark(t, agent, minutes) {
 function checkoutRow(t, row) {
   return card(t, row)
     .child(h_flex().h(22).gap(8).items_center()
-      .child(div().flex_1().min_w(0).truncate().text_size(13)
-        .text_color(row.focused ? t.foreground : t.muted).when(row.focused, (d) => d.font_medium())
+      .child(div().flex_1().min_w(0).truncate().text_size(TITLE_SIZE)
+        .text_color(row.focused ? t.foreground : receded(t))
         .child(row.name)))
     .child(metaLine(t, row));
 }
@@ -289,7 +292,7 @@ function card(t, row) {
 // the right, icons whose colour says the state and whose hover says the detail: the pull request,
 // uncommitted changes, and a globe when its servers listen on ports.
 function metaLine(t, row) {
-  return h_flex().h(18).gap(8).items_center().text_size(11.5).text_color(t.dim)
+  return h_flex().h(18).gap(8).items_center().text_size(META_SIZE).text_color(t.dim)
     .child(svg(`${ICONS}/${row.worktree ? "git-branch" : "branch"}.svg`).size(11).flex_none())
     .child(workName(t, row))
     .child(h_flex().flex_none().gap(1).mr(-4)
@@ -408,10 +411,10 @@ function inboxCard(t, row) {
   const { agent } = row;
   return rowSurface(t, row, v_flex().h(INBOX_CARD_HEIGHT).px(INSET).justify_center())
     .child(h_flex().h(22).gap(8).items_center()
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(agentTitle(agent)))
+      .child(div().flex_1().min_w(0).truncate().text_size(TITLE_SIZE).text_color(t.foreground).child(agentTitle(agent)))
       .when(agent.pinned, (el) => el.child(svg(`${ICONS}/pin.svg`).size(11).flex_none().text_color(t.dim)))
       .child(statusSlot(t, agent)))
-    .child(div().h(18).truncate().text_size(11.5).text_color(t.dim).child(`${row.spaceName} · ${agent.tab_name}`));
+    .child(div().h(18).truncate().text_size(META_SIZE).text_color(t.dim).child(`${row.spaceName} · ${agent.tab_name}`));
 }
 
 // One row's surface: hover, the focused row's highlight, and a click that lands on it.
@@ -558,4 +561,9 @@ function withKey(label, action) {
   if (!bound) return label;
   const parts = bound.keys.endsWith("--") ? [...bound.keys.slice(0, -2).split("-"), "-"] : bound.keys.split("-");
   return `${label}  ${parts.map((p) => KEY_GLYPHS[p] ?? p.toUpperCase()).join("")}`;
+}
+
+// An idle row's title: a step under the foreground. The theme's muted is too dark to read at a glance.
+function receded(t) {
+  return `${t.foreground}99`;
 }
