@@ -138,7 +138,9 @@
 
         fonts.packages = with pkgs;
           [
-            nerd-fonts.jetbrains-mono
+            # Icons for herdr-app when a font has no Nerd glyphs of its own (Maple Mono NF has them).
+            nerd-fonts.symbols-only
+            maple-mono.NF
             sketchybar-app-font
           ];
 

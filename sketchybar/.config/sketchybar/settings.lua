@@ -6,8 +6,8 @@ return {
 	icons = "sf-symbols", -- alternatively available: NerdFont
 
 	font = {
-		text = "JetBrainsMono Nerd Font",
-		numbers = "JetBrainsMono Nerd Font",
+		text = "Maple Mono NF",
+		numbers = "Maple Mono NF",
 		style_map = {
 			["Regular"] = "Regular",
 			["Semibold"] = "Medium",

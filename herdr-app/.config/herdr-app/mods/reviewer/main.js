@@ -52,10 +52,10 @@ const OPEN = "reviewer.open", OPEN_TTL = 30_000;
 // moment; never start a repo's fsmonitor just because it got focus; never
 // rewrite the index from git diff. Clicked actions such as commit run as is.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-// The code font: the terminal's (`font` in settings, JetBrains Mono when
+// The code font: the terminal's (`font_family` in settings(), JetBrains Mono when
 // unset), one size smaller than the terminal (`font_size`, 14 when unset);
 // `props.font_size` overrides. Rows and widths scale with it.
-const codeFont = () => (typeof settings().font === "string" && settings().font) || "JetBrains Mono";
+const codeFont = () => (typeof settings().font_family === "string" && settings().font_family) || "JetBrains Mono";
 const codeSize = () => Number(props()?.font_size) || Math.max(9, (Number(settings().font_size) || 14) - 1);
 const rowOf = (size) => Math.round(size * 1.8);
 const charOf = (size) => size * 0.62;

@@ -134,6 +134,8 @@
     }
   ],
   "theme": "catppuccin-mocha",
-  "font": "JetBrains Mono",
-  "ui_font": "JetBrains Mono"
+  "font": "Maple Mono NF",
+  "ui_font": "Maple Mono NF",
+  "terminal_line_height": 1.3,
+  "font_weight": 400
 }
