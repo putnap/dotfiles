@@ -3,7 +3,7 @@
 // to a strip of space tiles instead of hiding it, so shift+up/down still walk it (tree.next / tree.previous).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay } from "herdr";
+import { run, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, checking } from "herdr";
 import { Git, ticketOf } from "./git.js";
 import { buildTree, nextStop, latestAttention } from "./model.js";
 import { spaceColor, publishSpaceColors } from "./colors.js";
@@ -27,22 +27,27 @@ export default class Tree extends View {
     this.cursor = null;
     this.inboxOpen = true;
     this.closedFolders = new Set();
-    cx.timer.every(15000, (cx) => this.refreshGit(cx));
     this.cacheExpiries = {};
     this.done = [];
     this.ports = {};
     this.doneOpen = false;
-    this.refreshEachMinute(cx);
-    cx.timer.every(60000, (cx) => this.refreshEachMinute(cx)); // also redraws the relative times
     this.accounts = [];
     this.accountsOpen = false;
-    this.refreshAccounts(cx);
-    cx.timer.every(30000, (cx) => this.refreshAccounts(cx));
     this.economizer = null;
     this.economizerCwd = null;
     this.economizerOpen = false;
-    cx.timer.every(60000, (cx) => this.refreshEconomizer(cx, focused()?.cwd));
     cx.spawn(async (cx) => this.receiveCommands(cx));
+    if (checking()) return; // a check loads the mod once; git, gh and lsof would run for real
+    this.startRefreshing(cx);
+  }
+
+  startRefreshing(cx) {
+    cx.timer.every(15000, (cx) => this.refreshGit(cx));
+    this.refreshEachMinute(cx);
+    cx.timer.every(60000, (cx) => this.refreshEachMinute(cx)); // also redraws the relative times
+    this.refreshAccounts(cx);
+    cx.timer.every(30000, (cx) => this.refreshAccounts(cx));
+    cx.timer.every(60000, (cx) => this.refreshEconomizer(cx, focused()?.cwd));
   }
 
   render(cx) {

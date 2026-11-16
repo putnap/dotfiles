@@ -3,7 +3,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, agents, exec, home } from "herdr";
+import { run, props, closeOverlay, theme, spaces, panes, agents, exec, home, checking } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s, all = panes()) {
@@ -225,6 +225,7 @@ export default class Worktree extends View {
     this.branch = null;
     this.handle = cx.focus_handle();
     if (props()?.action === "remove") this.handle.focus();
+    if (checking()) return; // a check loads the dialog once; git would run for real
     cx.spawn(async (cx) => {
       try {
         if (this.on) {

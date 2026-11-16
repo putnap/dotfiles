@@ -126,16 +126,31 @@ export default class Changes extends View {
   }
 
   watch(root, cx) {
-    if (this.on || this.watched === root) return;
+    if (this.watched === root) return;
+    this.stopWatching();
+    if (this.on) return; // a checkout on another machine isn't watched
     this.watched = root;
-    cx.spawn(async (cx) => {
-      try {
-        while (this.watched === root) {
-          await watchFolder(root);
-          if (this.watched === root) this.refresh(cx);
-        }
-      } catch { this.watched = null; }
-    });
+    this.folderWatch = watchFolder(root);
+    cx.spawn(async (cx) => this.refreshOnChanges(root, cx));
+  }
+
+  async refreshOnChanges(root, cx) {
+    try {
+      for (;;) {
+        const pending = this.folderWatch;
+        await pending;
+        if (this.folderWatch !== pending) return; // stopped, or watching another root now
+        this.folderWatch = watchFolder(root);
+        this.refresh(cx);
+      }
+    } catch { this.watched = null; }
+  }
+
+  // herdr shares 64 watched folders across every mod; a root left behind holds one.
+  stopWatching() {
+    this.folderWatch?.cancel();
+    this.folderWatch = null;
+    this.watched = null;
   }
 
   refresh(cx) {
@@ -146,7 +161,7 @@ export default class Changes extends View {
     this.tried = request?.id ?? this.tried;
     if (context !== this.context) {
       this.context = context; this.root = null; this.files = []; this.open = null; this.comments = []; this.composer = null;
-      this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note_ = null; this.watched = null; this.closed = false; this.limited = false;
+      this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note_ = null; this.stopWatching(); this.closed = false; this.limited = false;
     }
     if (!cwd) return;
     this.loading = true;
