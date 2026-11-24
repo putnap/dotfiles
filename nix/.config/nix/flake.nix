@@ -12,8 +12,30 @@
   outputs = inputs@{ self, nix-darwin, nixpkgs, nix-homebrew, home-manager }:
     let
       system = "aarch64-darwin";
-      user = "papu";
-      configuration = { pkgs, config, ... }: {
+      # Every Mac this flake sets up, by its configuration's name: whose it is, and whether it is the
+      # main Mac or a lab the main Mac drives over ssh. install.sh adds a new Mac here.
+      machines = {
+        mac = { user = "papu"; role = "main"; };
+        papulab = { user = "papu"; role = "lab"; };
+      };
+      # The helper the herdr-app linear mod runs; built from the reviewed commit instead of the
+      # mod's runtime download. Bump with the mod in herdr-app/.config/herdr-app/mods/linear.
+      herdrLinear = nixpkgs.legacyPackages.${system}.buildGoModule {
+        pname = "herdr-linear";
+        version = "0.14.5";
+        src = nixpkgs.legacyPackages.${system}.fetchFromGitHub {
+          owner = "mrolafsson";
+          repo = "herdr-linear";
+          rev = "e674694d0df099be31f2d548c38538190f2c882a";
+          hash = "sha256-a1VKcFd4goM3DYPgze/uN8PTg7jdxcEZDHTrk9BbZf4=";
+        };
+        vendorHash = "sha256-pWwEK8cdXCBWXgJTs/T4H1yRGq69Po7DxaVwekpdMwU=";
+        env.CGO_ENABLED = 0;
+        ldflags = [ "-s" "-w" ];
+        # Its tests need a keychain and a herdr; upstream CI runs them.
+        doCheck = false;
+      };
+      configuration = user: { pkgs, config, ... }: {
 
         system.primaryUser = user;
         nixpkgs.config.allowUnfree = true;
@@ -64,6 +86,7 @@
                 atuin
                 herdr
                 herdr-core # hc, the server the herdr-app cask's window runs on
+                herdrLinear
                 bun # Ovis's herdr plugin builds and runs on it
                 cloudflared
                 codex
@@ -117,10 +140,10 @@
             '';
           };
 
-        # Atuin's thread capture runs in its daemon. The profile path, not a store path,
-        # keeps the plist unchanged across rebuilds, so nix-darwin doesn't restart it each time.
+        # Atuin's thread capture runs in its daemon. The store path changes only with atuin's
+        # version, so nix-darwin restarts it on an upgrade (the CLI refuses an older daemon).
         launchd.user.agents.atuin-daemon = {
-          command = "/run/current-system/sw/bin/atuin daemon start";
+          command = "${pkgs.atuin}/bin/atuin daemon start";
           environment = {
             HOME = "/Users/${user}";
             PATH = "/run/current-system/sw/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
@@ -327,7 +350,7 @@
         nixpkgs.hostPlatform = system;
       };
 
-      homebrewModules = [
+      homebrewModules = user: [
         nix-homebrew.darwinModules.nix-homebrew
         {
           nix-homebrew = {
@@ -337,12 +360,12 @@
         }
       ];
 
-      # papulab: the always-on Mac that herdr drives over ssh. Its Claude accounts sit
+      # A lab (papulab): the always-on Mac that herdr drives over ssh. Its Claude accounts sit
       # behind CLIProxyAPI; keys live in ~/.cli-proxy-api, never in this public repo.
-      lab = { pkgs, ... }: {
-        networking.hostName = "papulab";
-        networking.computerName = "papulab";
-        networking.localHostName = "papulab";
+      lab = name: user: { pkgs, ... }: {
+        networking.hostName = name;
+        networking.computerName = name;
+        networking.localHostName = name;
 
         services.openssh.enable = true;
 
@@ -416,15 +439,22 @@
           fi
         '';
       };
-    in
-    {
-      darwinConfigurations.mac = nix-darwin.lib.darwinSystem {
-        modules = [ configuration (claudeThroughProxy "http://lab.putna.dev") ] ++ homebrewModules;
+
+      # What a role adds to every Mac's configuration: the main Mac sends Claude Code to the lab's
+      # proxy over the tailnet, a lab runs the proxy and sends its own to it.
+      roleModules = name: user: {
+        main = [ (claudeThroughProxy "http://lab.putna.dev") ];
+        lab = [ (lab name user) (claudeThroughProxy "http://127.0.0.1:8317") ];
       };
 
-      darwinConfigurations.papulab = nix-darwin.lib.darwinSystem {
-        modules = [ configuration lab (claudeThroughProxy "http://127.0.0.1:8317") ] ++ homebrewModules;
+      mkMac = name: machine: nix-darwin.lib.darwinSystem {
+        modules = [ (configuration machine.user) ]
+          ++ (roleModules name machine.user).${machine.role}
+          ++ homebrewModules machine.user;
       };
+    in
+    {
+      darwinConfigurations = nixpkgs.lib.mapAttrs mkMac machines;
 
       # # Expose the package set, including overlays, for convenience.
       # darwinPackages = self.darwinConfigurations."mac".pkgs;

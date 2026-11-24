@@ -38,7 +38,7 @@ Once active work is finished, run `herdr server stop`, then reopen `herdr` to us
 the new binary. Stopping a server terminates its pane processes; the declared
 restore settings preserve sessions. Setup never stops the server for you.
 
-`install.sh` runs this same setup before the other Stow packages. The flake declares Stow, jq, dasel 3+, fzf and herdr; peon-ping is declared through its Homebrew integration. Apply the flake first. Scripts use Bash and macOS utilities. The one download is a declared GitHub herdr plugin that is not installed yet: `herdr plugin install` clones and builds it, and a failed build fails activation.
+`install.sh` runs this same setup before the other Stow packages. The flake declares Stow, jq, dasel 3+, fzf and herdr; peon-ping is declared through its Homebrew integration. `install.sh` builds the flake before it. Scripts use Bash and macOS utilities. The one download is a declared GitHub herdr plugin that is not installed yet: `herdr plugin install` clones and builds it, and a failed build fails activation.
 
 All owned configuration sources use TOML, including Claude's keybindings and theme. Dasel converts TOML to native JSON where Claude or Peon requires it, and converts Codex's merged settings back to TOML. Generated backup manifests and runtime state use JSON; they are not configuration declarations. Existing `jq` resolved to Apple's signed `/usr/bin/jq`; the explicit flake entry makes it a declared Nix dependency on fresh machines.
 

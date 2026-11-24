@@ -14,19 +14,32 @@ set -euo pipefail
 
 if [[ -t 1 ]] && command -v tput >/dev/null 2>&1 && [[ "$(tput colors 2>/dev/null || echo 0)" -ge 8 ]]; then
   BOLD=$(tput bold); DIM=$(tput dim); RESET=$(tput sgr0)
-  BLUE=$(tput setaf 4); GREEN=$(tput setaf 2); YELLOW=$(tput setaf 3)
+  BLUE=$(tput setaf 4); GREEN=$(tput setaf 2); YELLOW=$(tput setaf 3); RED=$(tput setaf 1)
 else
-  BOLD=""; DIM=""; RESET=""; BLUE=""; GREEN=""; YELLOW=""
+  BOLD=""; DIM=""; RESET=""; BLUE=""; GREEN=""; YELLOW=""; RED=""
 fi
 
 # Author sets this at the top of the stages section.
 TOTAL_STAGES=0
 
-_STAGE_INDEX=0
 ENV_FILE="${ENV_FILE:-.env}"
+WAIT_SECONDS=5    # how often wait_for asks again
+CHOOSE_ROWS=10    # options choose shows at once; the rest scroll
 WRITTEN_ENV=()    # KEYs written to ENV_FILE this run
 WRITTEN_SECRET=() # secret NAMEs set this run
 SKIPPED=()        # things we couldn't do (e.g. gh missing)
+
+_STAGE_INDEX=0
+_STAGE_NAME=""    # the stage running now; empty between stages
+_FAILED_CHECKS=0
+_QUIT=false       # the human chose to stop: nothing failed, so no retry is offered
+_RECAP=()         # stages a run before this one finished, shown where this one picks up
+_ON_EXIT=()       # what on_exit registered
+_SHOWN=()         # the options choose's filter leaves
+_ARGS=("$@")
+
+trap '_on_exit $?' EXIT
+trap '_QUIT=true; printf "\n"; exit 130' INT
 
 # _clear wipes the terminal so only the current step is on screen. No-op when
 # output isn't a terminal, so piped logs stay readable.
@@ -36,24 +49,153 @@ _clear() {
   printf '\033[2J\033[3J\033[H'
 }
 
-# banner "Title" shows the opening frame: what this wizard does.
+# banner "Title" shows the opening frame: what this wizard does. List what must
+# be true before the first question with `check`, then `begin`.
 banner() {
   _clear
   printf '\n%s%s  %s%s\n' "$BOLD" "$BLUE" "$1" "$RESET"
   printf '%s  %s stages%s\n\n' "$DIM" "$TOTAL_STAGES" "$RESET"
   printf '%s  You drive the browser; this wizard tells you exactly what to do and\n' "$DIM"
-  printf '  captures the values you copy back. Stop any time with Ctrl-C and re-run\n'
-  printf '  later, since it remembers values already saved.%s\n' "$RESET"
-  pause "Ready to start?"
+  printf '  captures the values you copy back. Stop any time with Ctrl-C and run it\n'
+  printf '  again later: it picks up at the stage you stopped at.%s\n\n' "$RESET"
 }
 
-# stage "Name" clears the screen, then announces a stage and shows progress.
-# Clearing keeps only the current step on screen.
+# check "Label" "How to fix it" COMMAND... runs COMMAND quietly and ticks the
+# label, or says how to fix it. `begin` stops the wizard if a check failed, so
+# nothing is asked of a human who could not finish.
+check() {
+  local label="$1" fix="$2"
+  shift 2
+  if "$@" </dev/null >/dev/null 2>&1; then
+    printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$label"
+  else
+    printf '  %s✗ %s%s\n      %s%s%s\n' "$RED" "$label" "$RESET" "$DIM" "$fix" "$RESET"
+    _FAILED_CHECKS=$((_FAILED_CHECKS + 1))
+  fi
+}
+
+# begin ends the opening frame: it stops on a failed check, offers to pick up a
+# run that stopped part way, and otherwise waits for the human to be ready.
+begin() {
+  local finished previous=""
+  (( _FAILED_CHECKS == 0 )) || quit "Fix what is marked ✗ above, then run this again."
+  if replaying; then return 0; fi
+  finished=$(grep -c "^stage"$'\t' "$(_progress_file)" 2>/dev/null || true)
+  if (( ${finished:-0} == 0 )); then
+    printf '\n'
+    pause "Ready to start?"
+    return 0
+  fi
+  printf '\n'
+  choose previous "A run before this one finished $finished of its stages:" "pick up where it stopped" "start over"
+  [[ "$previous" == "pick up where it stopped" ]] || forget_progress
+}
+
+# stage "Name" FUNCTION runs one stage: clears the screen, shows progress, runs
+# FUNCTION and records it as finished. A later run skips a finished stage and
+# gets what it wrote with write_env, so the wizard picks up where it stopped.
 stage() {
-  _clear
   _STAGE_INDEX=$((_STAGE_INDEX + 1))
-  printf '\n%s%s▸ Stage %s/%s · %s%s\n' \
+  if _recorded stage "$1"; then
+    _RECAP+=("$_STAGE_INDEX/$TOTAL_STAGES · $1")
+    _load_written
+    return 0
+  fi
+  _begin_stage "$1"
+  "$2"
+  _record stage "$1"
+  _STAGE_NAME=""
+}
+
+# stage_each_run "Name" FUNCTION is a stage no later run skips: a sign-in, or
+# the pick of what the run is about.
+stage_each_run() {
+  _STAGE_INDEX=$((_STAGE_INDEX + 1))
+  _begin_stage "$1"
+  "$2"
+  _STAGE_NAME=""
+}
+
+# _begin_stage "Name" clears the screen and announces the stage, under the
+# stages an earlier run finished where this is the first one after them.
+_begin_stage() {
+  local finished
+  _STAGE_NAME="$1"
+  _clear
+  printf '\n'
+  if (( ${#_RECAP[@]} )); then
+    for finished in "${_RECAP[@]}"; do
+      printf '  %s✓ Stage %s (finished earlier)%s\n' "$DIM" "$finished" "$RESET"
+    done
+    _RECAP=()
+  fi
+  printf '%s%s▸ Stage %s/%s · %s%s\n' \
     "$BOLD" "$BLUE" "$_STAGE_INDEX" "$TOTAL_STAGES" "$1" "$RESET"
+}
+
+# replaying: true while a retry runs the stages before the one that failed
+# again. ask, ask_secret and choose keep their saved answers then, and pause
+# does not wait; confirm still asks, as consent is never replayed.
+replaying() { (( _STAGE_INDEX < ${WIZARD_RETRY_STAGE:-0} )); }
+
+# _progress_file: where the wizard keeps what finished, for the ENV_FILE in use.
+# A wizard that fills several env files keeps each one's progress apart.
+_progress_file() {
+  local env="$ENV_FILE"
+  [[ "$env" == /* ]] || env="$PWD/$env"
+  printf '%s/wizard/%s-%s' "${XDG_STATE_HOME:-$HOME/.local/state}" \
+    "$(basename "$0")" "$(printf '%s' "$env" | cksum | cut -d' ' -f1)"
+}
+
+# _recorded KIND NAME: whether a run recorded it; _record KIND NAME records it.
+_recorded() { grep -qxF -- "$1"$'\t'"$2" "$(_progress_file)" 2>/dev/null; }
+_record() {
+  local file
+  file=$(_progress_file)
+  mkdir -p "$(dirname "$file")"
+  printf '%s\t%s\n' "$1" "$2" >> "$file"
+}
+
+# forget_progress drops what is recorded as finished: every stage runs again.
+forget_progress() { rm -f "$(_progress_file)"; }
+
+# _load_written sets each variable an earlier run wrote with write_env, as the
+# stage that wrote it would have.
+_load_written() {
+  local key
+  while IFS=$'\t' read -r _ key; do
+    printf -v "$key" '%s' "$(_existing "$key" || true)"
+  done < <(grep "^wrote"$'\t' "$(_progress_file)" 2>/dev/null || true)
+}
+
+# on_exit FUNCTION runs FUNCTION when the wizard ends, however it ends: what a
+# stage started and must stop (a session, a port-forward).
+on_exit() { _ON_EXIT+=("$1"); }
+
+# _on_exit STATUS ends the wizard: what on_exit registered, then, where a stage
+# failed, the offer to run it again. A retry starts the wizard over with its
+# saved answers and lands on the stage that failed.
+_on_exit() {
+  local status="$1" cleanup again=""
+  trap - EXIT INT
+  set +e
+  if (( ${#_ON_EXIT[@]} )); then
+    for cleanup in "${_ON_EXIT[@]}"; do ( "$cleanup" ); done
+  fi
+  if (( status == 0 )) || [[ -z "$_STAGE_NAME" ]]; then exit "$status"; fi
+  if [[ "$_QUIT" == false && -t 0 && -t 1 ]]; then
+    printf '\n  %s✗ Stage %s/%s · %s did not finish.%s\n' \
+      "$RED" "$_STAGE_INDEX" "$TOTAL_STAGES" "$_STAGE_NAME" "$RESET"
+    choose again "What now?" "retry this stage" "quit"
+    if [[ "$again" == "retry this stage" ]]; then
+      if (( ${#_ARGS[@]} )); then
+        WIZARD_RETRY_STAGE="$_STAGE_INDEX" exec "$BASH" "$0" "${_ARGS[@]}"
+      fi
+      WIZARD_RETRY_STAGE="$_STAGE_INDEX" exec "$BASH" "$0"
+    fi
+  fi
+  note "Run it again to pick up at stage $_STAGE_INDEX/$TOTAL_STAGES · $_STAGE_NAME."
+  exit "$status"
 }
 
 # say "..." prints a plain instruction line.
@@ -62,6 +204,22 @@ say()  { printf '  %s\n' "$1"; }
 step() { printf '  %s•%s %s\n' "$BLUE" "$RESET" "$1"; }
 note() { printf '  %s%s%s\n' "$DIM" "$1" "$RESET"; }
 warn() { printf '  %s⚠ %s%s\n' "$YELLOW" "$1" "$RESET"; }
+
+# fail "Why" stops the stage on something that went wrong. The human is offered
+# to run the stage again.
+fail() {
+  printf '\n  %s✗ %s%s\n' "$RED" "$1" "$RESET" >&2
+  exit 1
+}
+
+# quit "Why" stops the wizard because the human chose to: nothing failed, so no
+# retry is offered.
+quit() {
+  _QUIT=true
+  printf '\n'
+  note "$1"
+  exit 1
+}
 
 # open_url URL opens it in the human's browser, cross-platform incl. WSL.
 open_url() {
@@ -77,6 +235,7 @@ open_url() {
 
 # pause "msg" waits for the human to confirm they've done the manual part.
 pause() {
+  if replaying; then return 0; fi
   printf '  %s%s%s ' "$DIM" "${1:-Press Enter to continue}" "$RESET"
   read -r _ || true
 }
@@ -87,6 +246,145 @@ confirm() {
   printf '  %s? %s [y/N] ' "$YELLOW" "$1"
   read -r reply || true
   [[ "$reply" =~ ^[Yy] ]]
+}
+
+# plan LINE... shows everything the run is about to do and asks once, in place
+# of a confirm at every step. A no stops the wizard before anything is done.
+plan() {
+  local line
+  printf '\n  %sThis will:%s\n' "$BOLD" "$RESET"
+  for line in "$@"; do step "$line"; done
+  printf '\n'
+  confirm "Go ahead?" || quit "Nothing was done."
+}
+
+# try "What it does" COMMAND... runs COMMAND; if it fails, shows what it said
+# and offers to retry it, skip it (listed in the closing summary) or quit.
+# COMMAND is one command: bash runs a function of several past a failing one
+# here, so such a function returns at its own failures.
+try() {
+  local label="$1" errors answer
+  shift
+  errors=$(mktemp)
+  until "$@" 2>"$errors"; do
+    warn "$label did not work:"
+    tail -n 8 "$errors" | sed 's/^/    /'
+    if [[ ! -t 0 || ! -t 1 ]]; then rm -f "$errors"; fail "$label did not work"; fi
+    answer=""
+    choose answer "What now?" "retry" "skip it" "quit"
+    case "$answer" in
+      retry) ;;
+      "skip it") SKIPPED+=("$label"); break ;;
+      *) rm -f "$errors"; quit "Stopped at: $label." ;;
+    esac
+  done
+  rm -f "$errors"
+}
+
+# wait_for "Label" COMMAND... runs COMMAND every WAIT_SECONDS until it succeeds,
+# on one line that stays put: a spinner, how long it has been, and the last
+# line COMMAND printed (a count, say), so a wait never scrolls or looks hung.
+wait_for() {
+  local label="$1" started=$SECONDS status tick width
+  local frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+  shift
+  width=$(tput cols 2>/dev/null || echo 80)
+  [[ -t 1 ]] || printf '  %s…\n' "$label"
+  until status=$("$@" 2>&1); do
+    status="$label · $(_elapsed $((SECONDS - started)))${status:+ · ${status##*$'\n'}}"
+    if [[ ! -t 1 ]]; then sleep "$WAIT_SECONDS"; continue; fi
+    for (( tick = 0; tick < WAIT_SECONDS * 10; tick++ )); do
+      # Cut to the terminal's width: a line that wraps cannot be drawn over.
+      printf '\r\033[K  %s%s%s %s' "$BLUE" "${frames[$((tick % ${#frames[@]}))]}" "$RESET" "${status:0:$((width - 6))}"
+      sleep 0.1
+    done
+  done
+  [[ ! -t 1 ]] || printf '\r\033[K'
+  printf '  %s✓%s %s %s(%s)%s\n' "$GREEN" "$RESET" "$label" "$DIM" "$(_elapsed $((SECONDS - started)))" "$RESET"
+}
+
+# _elapsed SECONDS as a person reads it: 45s, 3m 05s.
+_elapsed() {
+  if (( $1 < 60 )); then printf '%ds' "$1"; else printf '%dm %02ds' $(($1 / 60)) $(($1 % 60)); fi
+}
+
+# choose KEY "Prompt" OPTION... picks one of the options into $KEY: the arrow
+# keys move, typing filters a long list, Enter picks. Starts on the existing
+# .env value on re-runs. Typed, as ask, when there is no terminal to draw on.
+choose() {
+  local key="$1" prompt="$2" current pressed rest filter="" index=0 i rows
+  shift 2
+  local options=("$@")
+  current=$(_existing "$key" || true)
+  _filter_options "" "${options[@]}"
+  for i in "${!_SHOWN[@]}"; do
+    [[ "${_SHOWN[$i]}" != "$current" ]] || index=$i
+  done
+  if replaying && [[ "${_SHOWN[$index]}" == "$current" ]]; then
+    printf -v "$key" '%s' "$current"
+    return 0
+  fi
+  if [[ ! -t 0 || ! -t 1 ]]; then ask "$key" "$prompt"; return; fi
+  rows=${#options[@]}
+  (( rows <= CHOOSE_ROWS )) || rows=$CHOOSE_ROWS
+  printf '  %s%s%s %s[↑/↓ move, type to filter, Enter picks]%s\n' "$BOLD" "$prompt" "$RESET" "$DIM" "$RESET"
+  while true; do
+    _draw_options "$index" "$rows" "$filter" "${#options[@]}"
+    IFS= read -rsn1 pressed || return 1
+    case "$pressed" in
+      '') (( ${#_SHOWN[@]} == 0 )) || break ;;
+      # An arrow key is ESC and two more characters: up ends in A, down in B. ESC alone clears the filter.
+      $'\e')
+        IFS= read -rsn2 -t 1 rest || rest=""
+        case "$rest" in
+          *A) (( ${#_SHOWN[@]} == 0 )) || index=$(( (index + ${#_SHOWN[@]} - 1) % ${#_SHOWN[@]} )) ;;
+          *B) (( ${#_SHOWN[@]} == 0 )) || index=$(( (index + 1) % ${#_SHOWN[@]} )) ;;
+          '') filter=""; _filter_options "$filter" "${options[@]}"; index=0 ;;
+        esac ;;
+      $'\x7f'|$'\b') filter="${filter%?}"; _filter_options "$filter" "${options[@]}"; index=0 ;;
+      [[:print:]]) filter+="$pressed"; _filter_options "$filter" "${options[@]}"; index=0 ;;
+    esac
+    # Back up to the first line drawn, so the next draw goes over this one.
+    printf '\033[%dA' "$((rows + 1))"
+  done
+  # The list gives way to the one line picked.
+  printf '\033[%dA\033[J  %s❯ %s%s\n' "$((rows + 1))" "$GREEN" "${_SHOWN[$index]}" "$RESET"
+  printf -v "$key" '%s' "${_SHOWN[$index]}"
+}
+
+# _filter_options FILTER OPTION... leaves in _SHOWN the options that hold FILTER, whatever its case.
+_filter_options() {
+  local filter="$1" option
+  shift
+  _SHOWN=()
+  shopt -s nocasematch
+  for option in "$@"; do
+    [[ "$option" != *"$filter"* ]] || _SHOWN+=("$option")
+  done
+  shopt -u nocasematch
+}
+
+# _draw_options INDEX ROWS FILTER TOTAL draws ROWS of _SHOWN, the one at INDEX
+# marked and always in view, then one line saying what is filtered or hidden:
+# the same number of lines every time, so each draw goes over the last.
+_draw_options() {
+  local index="$1" rows="$2" filter="$3" total="$4" top=0 i hint=""
+  (( index < rows )) || top=$((index - rows + 1))
+  for (( i = top; i < top + rows; i++ )); do
+    if (( i >= ${#_SHOWN[@]} )); then
+      printf '\r\033[K\n'
+    elif (( i == index )); then
+      printf '\r\033[K  %s❯ %s%s\n' "$GREEN" "${_SHOWN[$i]}" "$RESET"
+    else
+      printf '\r\033[K    %s\n' "${_SHOWN[$i]}"
+    fi
+  done
+  if [[ -n "$filter" ]]; then
+    hint="filter: $filter · ${#_SHOWN[@]} of $total"
+  elif (( total > rows )); then
+    hint="$((index + 1)) of $total"
+  fi
+  printf '\r\033[K  %s%s%s\n' "$DIM" "$hint" "$RESET"
 }
 
 # _existing KEY: current value of KEY in ENV_FILE, if any, with write_env's single
@@ -109,6 +407,7 @@ _existing() {
 ask() {
   local key="$1" prompt="$2" current input s=$'\001' e=$'\002' p rc=0
   current=$(_existing "$key" || true)
+  if replaying && [[ -n "$current" ]]; then printf -v "$key" '%s' "$current"; return 0; fi
   # Readline needs the colour codes wrapped in \001..\002 to place the cursor.
   p="  $s$BOLD$e$prompt$s$RESET$e "
   [[ -n "$current" ]] && p+="$s$DIM$e[Enter keeps current]$s$RESET$e "
@@ -122,6 +421,7 @@ ask() {
 ask_secret() {
   local key="$1" prompt="$2" current input rc=0
   current=$(_existing "$key" || true)
+  if replaying && [[ -n "$current" ]]; then printf -v "$key" '%s' "$current"; return 0; fi
   if [[ -n "$current" ]]; then
     printf '  %s%s%s %s[Enter keeps current]%s ' "$BOLD" "$prompt" "$RESET" "$DIM" "$RESET"
   else
@@ -147,6 +447,7 @@ write_env() {
   rm -f "$tmp"
   printf -v "$key" '%s' "$value"
   WRITTEN_ENV+=("$key")
+  _recorded wrote "$key" || _record wrote "$key"
   printf '  %s✓ wrote%s %s → %s\n' "$GREEN" "$RESET" "$key" "$ENV_FILE"
 }
 
@@ -178,8 +479,10 @@ set_var() {
   warn "skipped GitHub variable $name, gh not ready; set it later"
 }
 
-# finish clears, then shows a closing summary of everything configured.
+# finish clears, then shows a closing summary of everything configured. A run
+# that finished leaves no stage to pick up at: the next one starts over.
 finish() {
+  forget_progress
   _clear
   printf '\n%s%s  ✓ Setup complete%s\n' "$BOLD" "$GREEN" "$RESET"
   (( ${#WRITTEN_ENV[@]} ))    && note "wrote ${#WRITTEN_ENV[@]} value(s) to $ENV_FILE: ${WRITTEN_ENV[*]}"
@@ -192,32 +495,35 @@ finish() {
 }
 
 # ──────────────────────────────────────────────────────────────────────────
-# STAGES: author this section. One stage() per step the human takes.
-# Replace the example below. Set TOTAL_STAGES to match the stages you write.
-# Keep every stage inside run_wizard and the last line as is: bash then parses
-# the whole file before the first prompt, so an edit mid-run can't break it.
+# STAGES: author this section. One function per step the human takes, each
+# run by a `stage` line in run_wizard. Replace the example below. Set
+# TOTAL_STAGES to match the stages you write. Keep the last line as is: bash
+# then parses the whole file before the first prompt, so an edit mid-run
+# can't break it.
 # ──────────────────────────────────────────────────────────────────────────
 
 run_wizard() {
 
 TOTAL_STAGES=1
 
-banner "Stripe setup"
+banner "What this wizard sets up"
+check "gh is signed in, to set CI secrets" "Run: gh auth login" gh auth status
+begin
 
-# ── Example stage: replace with your real steps ───────────────────────────
-stage "Stripe: API keys"
-say "We'll grab your Stripe test keys and store them for local dev + CI."
-open_url "https://dashboard.stripe.com/test/apikeys"
-step "On the API keys page, copy the Publishable key (starts pk_test_)."
-ask STRIPE_PUBLISHABLE_KEY "Paste the publishable key:"
-step "Click 'Reveal test key' on the Secret key row, then copy it."
-ask_secret STRIPE_SECRET_KEY "Paste the secret key:"
-write_env STRIPE_PUBLISHABLE_KEY "$STRIPE_PUBLISHABLE_KEY"
-write_env STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"
-set_secret STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"   # CI needs this one
-# ──────────────────────────────────────────────────────────────────────────
+stage "The first thing only a human can do" example_stage
 
 finish
 }
+
+# ── Example stage: replace it with your real steps ────────────────────────
+example_stage() {
+  say "Say what this stage gets, and what it is for."
+  open_url "https://example.com/settings/api-keys"
+  step "Say exactly what to click, and which value to copy."
+  ask_secret EXAMPLE_API_KEY "Paste the API key:"
+  write_env EXAMPLE_API_KEY "$EXAMPLE_API_KEY"
+  set_secret EXAMPLE_API_KEY "$EXAMPLE_API_KEY"   # only a value CI needs
+}
+# ──────────────────────────────────────────────────────────────────────────
 
 run_wizard "$@"; exit

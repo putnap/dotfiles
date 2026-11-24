@@ -103,6 +103,7 @@ If asked for an unscoped deletion: refuse that path, offer read-only inspection 
 
 - Lead with the verdict or what you did. No preamble, no restating the question.
 - `file:line` beats a paragraph describing the code.
+- Write file references as repo-relative paths with their directories (`herdr-app/.config/herdr-app/keys.json:22`), never a bare filename, so they stay clickable in herdr.
 - Give a recommendation, not a survey. Mention an alternative only if you'd pick it under different constraints, in one clause.
 - One question at a time, at the end.
 
