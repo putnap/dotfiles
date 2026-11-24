@@ -235,3 +235,9 @@ esac
 
 # zprof
 
+
+# The first terminal of the day renews gcloud's login (Google ends it after about 18 hours) and copies it to herdr's
+# machines; see pickitoo's terraform/docs/devbox.md.
+gcloud_login=~/Documents/Projects/pickitoo/js/scripts/gcloud_login.sh
+[[ -x $gcloud_login ]] && $gcloud_login --when-old
+unset gcloud_login
