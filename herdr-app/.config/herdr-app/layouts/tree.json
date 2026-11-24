@@ -7,6 +7,9 @@
     -100
   ],
   "background": "background",
+  "link_handlers": [
+    "open-in-nvim"
+  ],
   "terminal_padding": [
     6,
     6

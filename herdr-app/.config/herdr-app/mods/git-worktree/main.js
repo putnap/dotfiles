@@ -1,9 +1,10 @@
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, agents, exec, home, checking } from "herdr";
+import { run, props, closeOverlay, theme, spaces, panes, agents, terminals, exec, home, checking, notify } from "herdr";
+import { checkouts, git, repoOf, spaceMachine, createWorktree } from "./create.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s, all = panes()) {
@@ -22,44 +23,6 @@ const ago = (s) => {
   return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m` : d < 86400 ? `${Math.round(d / 3600)}h` : d < 86400 * 60 ? `${Math.round(d / 86400)}d` : `${Math.round(d / 86400 / 30)}mo`;
 };
 
-// Every checkout of a repo (`git worktree list`), the main one first, then
-// the most recently committed: { path, branch, main, at }.
-async function checkouts(repo, on) {
-  const list = await git(repo.main, ["worktree", "list", "--porcelain"], on);
-  if (!list.ok) return [];
-  const refs = await git(repo.main, ["for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)", "refs/heads"], on);
-  const when = new Map(refs.out.split("\n").map((l) => l.split("\t")).map(([b, at]) => [b, Number(at) || 0]));
-  const out = [];
-  for (const block of list.out.split(/\n\n+/)) {
-    const lines = block.split("\n");
-    const path = lines.find((l) => l.startsWith("worktree "))?.slice(9);
-    if (!path || lines.some((l) => l === "bare" || l.startsWith("prunable"))) continue;
-    const branch = lines.find((l) => l.startsWith("branch "))?.slice(7).replace(/^refs\/heads\//, "") ?? null;
-    out.push({ path, branch, main: out.length === 0, at: branch ? (when.get(branch) ?? 0) : 0 });
-  }
-  return out.sort((a, b) => b.main - a.main || b.at - a.at);
-}
-
-// Where a new checkout goes, as herdr's new-worktree.sh decides it: in the folder the repo's
-// worktrees mostly are, else beside the main checkout as ../<repo>-<branch's last part>.
-async function checkoutPath(repo, branch, on) {
-  const name = branch.split("/").pop();
-  const besideRepo = dirname(repo.main);
-  const linked = (await checkouts(repo, on)).filter((c) => !c.main);
-  const parent = mostCommon(linked.map((c) => dirname(c.path))) ?? besideRepo;
-  return parent === besideRepo ? `${parent}/${repo.name}-${name}` : `${parent}/${name}`;
-}
-
-function dirname(path) {
-  return path.slice(0, path.lastIndexOf("/"));
-}
-
-function mostCommon(values) {
-  const counts = new Map();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-}
-
 // The space showing a checkout: its first terminal is in it (the deepest checkout wins).
 function spaceOf(path, all, on, spaceList, paneList) {
   const inside = (p, dir) => p === dir || p.startsWith(dir + "/");
@@ -68,29 +31,6 @@ function spaceOf(path, all, on, spaceList, paneList) {
     if (!at || !inside(at, path)) return false;
     return !all.some((c) => c.path !== path && c.path.length > path.length && inside(at, c.path));
   })());
-}
-
-// The repo's worktree setup, kept where Paseo reads it (paseo.json's worktree.setup), or null.
-async function worktreeSetup(main, on) {
-  const r = await exec("cat", [`${main}/paseo.json`], { on });
-  if (r.code !== 0) return null;
-  try {
-    return JSON.parse(r.stdout).worktree?.setup || null;
-  } catch {
-    return null;
-  }
-}
-
-// The new space's first terminal runs the setup in a login shell (for its PATH), then what it
-// would have run: the given program, else a shell. A failed setup stays readable above it.
-function afterSetup(setup, argv) {
-  if (!setup) return argv;
-  const then = argv ? argv.map(shellQuote).join(" ") : '"$SHELL" -l';
-  return ["/bin/sh", "-c", 'exec "${SHELL:-/bin/zsh}" -lic "$1"', "sh", `${setup}; exec ${then}`];
-}
-
-function shellQuote(word) {
-  return `'${word.replace(/'/g, "'\\''")}'`;
 }
 
 // What removing a worktree does to its branch, as herdr's close dialog does it: the local branch
@@ -116,15 +56,65 @@ async function branchFate(repo, on) {
   };
 }
 
-// What the dialog says happens to the branch.
-function branchNote(fate) {
-  if (!fate) return "";
-  if (fate.unpushed > 0) return ` Keeps ${fate.name}: ${fate.unpushed === 1 ? "a commit is" : `${fate.unpushed} commits are`} on no remote.`;
-  if (!fate.remote) return ` Deletes ${fate.name}.`;
-  const remote = `${fate.remote.name}/${fate.remote.branch}`;
-  if (fate.merged) return ` Deletes ${fate.name} and, its pull request merged, ${remote}.`;
-  return ` Deletes ${fate.name}; ${remote} stays until its pull request merges.`;
+// What removing the worktree touches, a row each: its folder, its branch here and on the remote,
+// and what would be lost. Everything is deleted unless the row says otherwise. A row is
+// { icon, label, value, note, tone, tag }: `note` an exception (keep, lost) in `tone`, `tag` the
+// pull request in its state's colour ({ text, tone }), or null.
+function removalRows(folder, fate, dirty, unpushed) {
+  const rows = [{ icon: "worktree", label: "Folder", value: folder, note: "", tone: "muted", tag: null }];
+  if (fate) rows.push(branchRow(fate));
+  if (fate?.remote) rows.push(remoteRow(fate));
+  if (dirty) rows.push({ icon: "need", label: "Changes", value: "uncommitted", note: "lost", tone: "blocked", tag: null });
+  if (unpushed.length > 0) rows.push({ icon: "need", label: "Submodule", value: unpushed.join(", "), note: "lost", tone: "blocked", tag: null });
+  return rows;
 }
+
+// As deleteBranch does it: kept while a commit is on no remote.
+function branchRow(fate) {
+  const row = { icon: "branch", label: "Branch", value: fate.name, tag: null };
+  if (fate.unpushed === 0) return { ...row, note: "", tone: "muted" };
+  return { ...row, note: `keep · ${fate.unpushed} unpushed`, tone: "ansi3" };
+}
+
+// The remote branch goes once its pull request merged: merged purple, open green, as the hub.
+function remoteRow(fate) {
+  const row = { icon: "server", label: "Remote", value: `${fate.remote.name}/${fate.remote.branch}` };
+  const tag = fate.pullRequest ? { text: `#${fate.pullRequest.number}`, tone: fate.merged ? "ansi4" : "done" } : null;
+  if (fate.unpushed === 0 && fate.merged) return { ...row, note: "", tone: "muted", tag };
+  return { ...row, note: "keep", tone: "done", tag };
+}
+
+// A removal row: the Linear mod's icon and what it is, the name, then its pull request and what
+// happens to it when that isn't deletion.
+function removalRow(t, row) {
+  return h_flex().gap(10).items_center()
+    .child(svg(`mods/linear/icons/${row.icon}.svg`).flex_none().size(ROW_ICON).text_color(t[row.tone] ?? t.muted))
+    .child(div().flex_none().w(ROW_LABEL_W).text_color(t.dim).child(row.label))
+    .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.value))
+    .when(Boolean(row.tag), (el) => el.child(div().flex_none().text_size(12).font_semibold().text_color(t[row.tag.tone]).child(row.tag.text)))
+    .when(Boolean(row.note), (el) => el.child(div().flex_none().text_size(12).font_semibold().text_color(t[row.tone]).child(row.note)));
+}
+
+// The tree sidebar's flat braille spinner (mods/tree), so loading looks the same everywhere.
+// Mods can't share files, so each one that shows loading keeps a copy.
+const SPINNER_FRAMES = ["⣤⣀⣀", "⣀⣤⣀", "⣀⣀⣤", "⣀⣤⣀"];
+const SPINNER_MS = 220;
+
+function spinner(t) {
+  return div().flex_none().text_color(t.working).frames(SPINNER_FRAMES, SPINNER_MS);
+}
+
+// A key's button: what it does, then its key; `danger` for what can't be undone.
+function keyButton(t, id, label, key, kind, onClick) {
+  const look = { danger: [t.blocked, t.background], primary: [t.accent, t.background], plain: [t.raised ?? t.hover, t.foreground] }[kind];
+  return h_flex().id(id).h(30).px(12).gap(8).items_center().rounded(6).cursor_pointer().bg(look[0]).text_color(look[1]).text_size(13)
+    .on_click((_e, cx) => onClick(cx))
+    .child(div().font_semibold().child(label))
+    .child(div().text_size(11.5).opacity(0.75).child(key));
+}
+
+const ROW_ICON = 18;
+const ROW_LABEL_W = 70;
 
 async function deleteBranch(repo, fate, on) {
   if (!fate || fate.unpushed > 0) return "";
@@ -133,7 +123,61 @@ async function deleteBranch(repo, fate, on) {
   if (!local.ok) return local.err || `git could not delete ${fate.name}.`;
   if (!fate.remote || !fate.merged) return "";
   const pushed = await git(repo.main, ["push", fate.remote.name, "--delete", fate.remote.branch], on, 60_000);
-  return pushed.ok ? "" : pushed.err || `git could not delete ${fate.remote.name}/${fate.remote.branch}.`;
+  if (pushed.ok || alreadyDeleted(pushed)) return "";
+  return pushed.err || `git could not delete ${fate.remote.name}/${fate.remote.branch}.`;
+}
+
+// GitHub deletes a merged pull request's branch itself; git then reports the delete as failed.
+function alreadyDeleted(pushed) {
+  return pushed.err.includes("remote ref does not exist");
+}
+
+// The removal itself, once the dialog is gone: its space closes, and a toast says how it went.
+async function removeWorktree(job, cx) {
+  // Terminals first: a shell sitting in the folder keeps it busy on Windows.
+  run("space.close", { id: job.space, confirmed: true });
+  let failed;
+  try { failed = await programsStopped(job.terminals, cx) ? await removeCheckout(job) : STILL_RUNNING; }
+  catch (error) { failed = String(error); }
+  if (failed) notify({ title: "Worktree not deleted", body: failed, level: "error" });
+  else notify({ title: "Worktree deleted", body: job.fate?.name ?? job.repo.top, level: "success" });
+}
+
+const STOP_WAIT_MS = 10_000;
+const STILL_RUNNING = "The space's programs hadn't stopped after 10 seconds, so the worktree was kept.";
+
+// The terminals a space shows, read before it closes.
+function terminalsOf(space) {
+  const tabs = new Set((space.tabs ?? []).map((tab) => tab.id));
+  return panes().filter((p) => p.terminal && tabs.has(p.tab)).map((p) => p.terminal);
+}
+
+// Closing a space only queues the kills; a dev server still writing would leave a half-deleted
+// checkout (herdr #1430). False if they're still live after STOP_WAIT_MS.
+async function programsStopped(addresses, cx) {
+  const deadline = Date.now() + STOP_WAIT_MS;
+  while (terminals().some((t) => t.state === "live" && addresses.includes(t.address))) {
+    if (Date.now() >= deadline) return false;
+    await cx.sleep(50);
+  }
+  return true;
+}
+
+// Why git won't remove this worktree, or "": `git worktree lock` keeps it.
+async function lockReason(repo, on) {
+  const list = await git(repo.main, ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"], on);
+  if (!list.ok) return list.err || "git worktree list failed.";
+  const checkout = list.out.split(/\n\n+/).map((record) => record.split("\n")).find(([path]) => path === `worktree ${repo.top}`);
+  const lock = checkout?.find((field) => field === "locked" || field.startsWith("locked "));
+  if (!lock) return "";
+  return lock === "locked" ? "This worktree is locked." : `This worktree is locked: ${lock.slice(7)}`;
+}
+
+async function removeCheckout(job) {
+  const r = await git(job.repo.main, ["worktree", "remove", ...(job.force ? ["--force"] : []), job.repo.top], job.on, 600_000);
+  if (!r.ok) return r.err || "git worktree remove failed.";
+  await saveDone(job.done);
+  return deleteBranch(job.repo, job.fate, job.on);
 }
 
 // What the Done shelf keeps of a removed worktree: one line of herdr's done.jsonl, which the herdr
@@ -146,11 +190,6 @@ function doneRecord(repo, space, fate) {
 
 function saveDone(record) {
   return exec("sh", ["-c", 'log="${XDG_STATE_HOME:-$HOME/.local/state}/herdr/done.jsonl"; mkdir -p "${log%/*}" && printf \'%s\\n\' "$1" >> "$log"', "sh", JSON.stringify(record)]);
-}
-
-async function git(cwd, args, on, timeout) {
-  const r = await exec("git", args, { cwd, on, ...(timeout === undefined ? {} : { timeout }) });
-  return { ok: r.code === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? r.stdout ?? "").trim() };
 }
 
 // The submodule repos git keeps for a checkout (nested ones too, checked out
@@ -187,16 +226,6 @@ async function submodules(top, on) {
     if (local.out) unpushed.push(m.name);
   }
   return { mods, unpushed };
-}
-
-// The repo a folder belongs to: its main checkout and name, and whether
-// the folder is itself a linked worktree. null outside git.
-async function repoOf(folder, on) {
-  const top = await git(folder, ["rev-parse", "--show-toplevel"], on);
-  const common = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], on);
-  if (!top.ok || !common.ok) return null;
-  const main = common.out.endsWith("/.git") ? common.out.slice(0, -5) : common.out;
-  return { top: top.out, main, name: main.split("/").pop(), linked: main !== top.out };
 }
 
 export default class Worktree extends View {
@@ -270,7 +299,7 @@ export default class Worktree extends View {
     this.busy = true;
     this.error = "";
     cx.notify();
-    try { this.error = props().action === "remove" ? await this.remove() : await this.create(); }
+    try { this.error = props().action === "remove" ? await this.remove(cx) : await this.create(); }
     catch (error) { this.error = String(error); }
     this.busy = false;
     if (!this.error) this.close();
@@ -280,16 +309,8 @@ export default class Worktree extends View {
   async create() {
     const branch = this.text.trim();
     if (!branch) return "Type a branch name.";
-    const path = await checkoutPath(this.repo, branch, this.on);
-    const exists = (await git(this.repo.main, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], this.on)).ok;
-    const add = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, "HEAD"];
-    const r = await git(this.repo.top, add, this.on, 600_000);
-    if (!r.ok) return r.err || "git worktree add failed.";
     const p = props();
-    const setup = await worktreeSetup(this.repo.main, this.on);
-    // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
-    run("space.new", { folder: path, machine: this.on, tab: p.tab, argv: afterSetup(setup, p.argv) });
-    return "";
+    return createWorktree(this.repo, branch, p.tab, p.argv, this.on);
   }
 
   shown() {
@@ -302,10 +323,11 @@ export default class Worktree extends View {
     this.close();
     const s = spaceOf(c.path, this.list, this.on, spaces(), panes());
     if (s) run("space.select", { id: s.id });
-    else run("space.new", { folder: c.path, machine: this.on });
+    else run("space.new", { folder: c.path, machine: spaceMachine(this.on) });
   }
 
-  async remove() {
+  // Checks nothing new is at risk, then leaves the removal to a task that outlives the dialog.
+  async remove(cx) {
     const s = this.space();
     const done = doneRecord(this.repo, s, this.branch);
     const status = await git(this.repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on);
@@ -318,13 +340,11 @@ export default class Worktree extends View {
     this.dirty ||= status.out !== "";
     this.unpushed = [...new Set([...this.unpushed, ...unpushed])];
     if (changed) return "It changed since this opened. Enter again removes it anyway.";
-    // Terminals first: a shell sitting in the folder keeps it busy on Windows.
-    run("space.close", { id: s.id, confirmed: true });
-    const force = this.dirty || mods.length > 0;
-    const r = await git(this.repo.main, ["worktree", "remove", ...(force ? ["--force"] : []), this.repo.top], this.on, 600_000);
-    if (!r.ok) return r.err || "git worktree remove failed.";
-    await saveDone(done);
-    return deleteBranch(this.repo, this.branch, this.on);
+    const locked = await lockReason(this.repo, this.on);
+    if (locked) return locked;
+    const job = { space: s.id, terminals: terminalsOf(s), repo: this.repo, fate: this.branch, on: this.on, force: this.dirty || mods.length > 0, done };
+    cx.spawn((cx) => removeWorktree(job, cx), { owner: null });
+    return "";
   }
 
   key(e, cx) {
@@ -412,7 +432,7 @@ export default class Worktree extends View {
     const remove = props()?.action === "remove";
     const s = this.space();
     const r = this.repo;
-    const title = remove ? `Remove worktree ${s?.name ?? ""}?` : `New worktree${r ? ` of ${r.name}` : ""}`;
+    const title = remove ? "Delete this worktree?" : `New worktree${r ? ` of ${r.name}` : ""}`;
     const detail =
       r === undefined
         ? "…"
@@ -421,7 +441,7 @@ export default class Worktree extends View {
           : remove
             ? !r.linked
               ? "This is the repository's main checkout, not a worktree."
-              : `Closes the space and deletes ${tilde(r.top, this.userHome)}.${branchNote(this.branch)}`
+              : "Closes its space and deletes:"
             : `A new space on a checkout beside ${r.name}'s other worktrees. A branch that exists is checked out; a new one starts from here.`;
     const blocked = !r || (remove && !r.linked);
     return v_flex()
@@ -434,9 +454,9 @@ export default class Worktree extends View {
       .bg(t.popover)
       .text_size(13)
       .child(div().font_semibold().text_color(t.foreground).child(title))
-      .child(div().text_color(t.muted).child(detail))
-      .when(remove && this.dirty, (el) => el.child(div().text_color(t.blocked).child("It has uncommitted changes: they will be lost.")))
-      .when(remove && this.unpushed.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)))
+      .child(r === undefined ? h_flex().gap(8).items_center().text_color(t.muted).child(spinner(t)).child("Checking…") : div().text_color(t.muted).child(detail))
+      .when(remove && Boolean(r?.linked), (el) => el.child(v_flex().gap(10).pt(2)
+        .children(removalRows(tilde(r.top, this.userHome), this.branch, this.dirty, this.unpushed).map((row) => removalRow(t, row)))))
       .when(!remove && !blocked, (el) =>
         el.child(
           Input.new(this.input)
@@ -452,14 +472,16 @@ export default class Worktree extends View {
       )
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
       .child(div().flex_1())
-      .child(
-        h_flex()
-          .justify_end()
-          .text_size(11)
-          .text_color(t.dim)
-          .gap(6)
-          .when(this.busy, (el) => el.child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90)))
-          .child(this.busy ? "working…" : blocked ? "esc close" : remove ? "↵ remove · esc cancel" : "↵ create · esc cancel"),
-      );
+      .child(this.footer(t, remove, blocked));
+  }
+
+  // Working, else the buttons: cancel (or close, when there is nothing to do) and what Enter does.
+  footer(t, remove, blocked) {
+    if (this.busy) return h_flex().justify_end().gap(8).items_center().text_color(t.muted).child(spinner(t)).child(remove ? "Deleting…" : "Creating…");
+    return h_flex().justify_end().gap(8)
+      .child(keyButton(t, "wt-cancel", blocked ? "Close" : "Cancel", "esc", "plain", () => this.close()))
+      .when(!blocked, (el) => el.child(remove
+        ? keyButton(t, "wt-go", "Delete", "↵", "danger", (cx) => this.go(cx))
+        : keyButton(t, "wt-go", "Create", "↵", "primary", (cx) => this.go(cx))));
   }
 }

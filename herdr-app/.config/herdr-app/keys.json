@@ -15,14 +15,10 @@
     "cmd-]": "agent.next",
     "cmd-[": "agent.prev",
     "cmd-shift-l": "layout.switch",
-    "cmd-n": "space.new",
+    "cmd-n": "keys.new-space",
     "cmd-p": "mod.open:picker",
     "cmd-shift-p": "app.palette",
     "cmd-,": "app.settings",
-    "cmd-d": "pane.split:right",
-    "cmd-shift-d": "pane.split:down",
-    "cmd-shift-w": "pane.close",
-    "cmd-shift-enter": "pane.zoom",
     "cmd-alt-left": "pane.go:left",
     "cmd-alt-right": "pane.go:right",
     "cmd-alt-up": "pane.go:up",
@@ -74,7 +70,18 @@
       }
     },
     "shift-left": "tab.prev",
-    "shift-right": "tab.next"
+    "shift-right": "tab.next",
+    "cmd-l": "mod.open:linear-hub",
+    "ctrl-shift-l": {
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "linear-hub",
+        "props": {
+          "context": true
+        }
+      }
+    }
   },
   "terminal": {
     "cmd-f": "terminal.search",
@@ -95,6 +102,10 @@
     "ctrl-j": "keys.nav-down",
     "ctrl-k": "keys.nav-up",
     "ctrl-l": "keys.nav-right",
+    "ctrl-shift-left": "keys.resize-left",
+    "ctrl-shift-down": "keys.resize-down",
+    "ctrl-shift-up": "keys.resize-up",
+    "ctrl-shift-right": "keys.resize-right",
     "ctrl-shift-=": "keys.break-pane",
     "ctrl-shift-d": "tree.toggle",
     "cmd-b": "tree.toggle",
@@ -107,5 +118,13 @@
   },
   "mod:reviewer": {
     "ctrl-h": "reviewer.leave"
+  },
+  "mod:linear": {
+    "escape": "linear.escape",
+    "tab": "linear.tab",
+    "shift-tab": "linear.backtab"
+  },
+  "mod:linear-hub": {
+    "escape": "linear-hub.escape"
   }
 }

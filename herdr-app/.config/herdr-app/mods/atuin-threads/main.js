@@ -5,7 +5,12 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, spaces, panes, run, theme, appHome, readTextFile } from "herdr";
+import { exec, spaces, panes, run, theme, appHome, readTextFile, window } from "herdr";
+
+// The tree sidebar's flat braille spinner (mods/tree), so loading looks the same everywhere.
+// Mods can't share files, so each one that shows loading keeps a copy.
+const SPINNER_FRAMES = ["⣤⣀⣀", "⣀⣤⣀", "⣀⣀⣤", "⣀⣤⣀"];
+const SPINNER_MS = 220;
 
 // `atuin` from the user's PATH, unless `local.json` beside this file names another build
 // (`{ "atuin": "/path/to/atuin" }`): the CLI must match the running daemon.
@@ -60,7 +65,7 @@ export default class Threads extends View {
     this.loaded = false;
     this.loading = false;
     this.scope = "space"; // or "all"
-    this.roots = {}; // folder -> its repo root (the folder itself outside a repo)
+    this.roots = {}; // "machine:folder" -> its repo root (the folder itself outside a repo)
     cx.spawn(async (cx) => {
       const local = await readTextFile(`${appHome()}/mods/atuin-threads/${LOCAL}`);
       if (local) {
@@ -72,7 +77,7 @@ export default class Threads extends View {
       }
       this.refresh(cx);
     });
-    cx.timer.every(REFRESH, (cx) => this.refresh(cx));
+    cx.timer.every(REFRESH, (cx) => windowShown() && this.refresh(cx));
   }
 
   refresh(cx) {
@@ -94,31 +99,35 @@ export default class Threads extends View {
     });
   }
 
-  // The repo root of `dir`, looked up once; `dir` itself until known, and outside a repo.
-  root(dir, cx) {
-    if (dir in this.roots) return this.roots[dir];
-    this.roots[dir] = dir;
+  // The repo root of `dir` on `machine` (null: this computer), looked up once; `dir` itself
+  // until known, and outside a repo.
+  root(dir, machine, cx) {
+    const key = `${machine ?? ""}:${dir}`;
+    if (key in this.roots) return this.roots[key];
+    this.roots[key] = dir;
     cx.spawn(async (cx) => {
-      const r = await exec("git", ["-C", dir, "rev-parse", "--show-toplevel"]);
+      const r = await exec("git", ["-C", dir, "rev-parse", "--show-toplevel"], { on: machine });
       if (r.code === 0 && r.stdout.trim()) {
-        this.roots[dir] = r.stdout.trim();
+        this.roots[key] = r.stdout.trim();
         cx.notify();
       }
     });
     return dir;
   }
 
-  // A new tab in the shown space, in the thread's folder when this machine has it (else
+  // A new tab in the shown space, in the thread's folder when the space's machine has it (else
   // atuin picks one), running atuin's resume: it writes the session out if need be and
-  // hands the terminal to the agent.
+  // hands the terminal to the agent. local.json's build is this computer's; elsewhere, PATH's.
   resume(th, fork, cx) {
     const space = spaces().find((s) => s.active);
+    const machine = space?.machine ?? null;
+    const atuin = machine ? ATUIN : this.atuin;
     const args = ["threads", "resume", th.atuin_id];
     if (fork) args.push("--fork");
     const name = line(th.title).slice(0, 28) || undefined;
     cx.spawn(async () => {
-      const has = th.cwd ? (await exec("test", ["-d", th.cwd])).code === 0 : false;
-      run("tab.new", { space: space?.id, name, folder: has ? th.cwd : undefined, argv: [this.atuin, ...args] });
+      const has = th.cwd ? (await exec("test", ["-d", th.cwd], { on: machine })).code === 0 : false;
+      run("tab.new", { space: space?.id, name, folder: has ? th.cwd : undefined, argv: [atuin, ...args] });
     });
   }
 
@@ -160,7 +169,7 @@ export default class Threads extends View {
           .text_color(t.muted)
           .hover((el) => el.bg(t.hover))
           .on_click((_e, cx) => this.refresh(cx))
-          .when(this.loading, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)))
+          .when(this.loading, (el) => el.child(div().text_size(10).text_color(t.working).frames(SPINNER_FRAMES, SPINNER_MS)))
           .when(!this.loading, (el) => el.child("↻"))))
       .child(h_flex().gap(4)
         .child(this.tab(t, "space", here ? `${base(here)} (${mine})` : "This space", this.scope === "space"))
@@ -199,7 +208,7 @@ export default class Threads extends View {
     const t = theme();
     const ps = panes();
     const space = spaces().find((s) => s.active);
-    const here = space ? this.root(place(space, ps), cx) : null;
+    const here = space ? this.root(place(space, ps), space.machine ?? null, cx) : null;
     const mine = here ? this.threads.filter((th) => th.cwd && inside(th.cwd, here)) : [];
     const shown = this.scope === "space" ? mine : this.threads;
 
@@ -217,4 +226,9 @@ export default class Threads extends View {
       .child(this.header(t, here, mine.length, cx))
       .child(div().flex_1().min_h(0).flex().flex_col().child(body));
   }
+}
+
+// Timers keep running while the window is hidden (herdr 0.1.18); polling then only costs CPU.
+function windowShown() {
+  return window()?.visible !== false;
 }

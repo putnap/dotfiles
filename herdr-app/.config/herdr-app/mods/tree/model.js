@@ -2,8 +2,9 @@
 // folder, a repository's worktree spaces inside its main checkout's. In a folder, its agents, each
 // with its checkout's branch, pull request and changes; a checkout with no agent (a worktree space,
 // or other checkout a pane is in) gets one row of its own. Below, the inbox: pinned agents, then
-// blocked and done ones, newest first.
-import { spaces, panes, agents, focused } from "herdr";
+// blocked and done ones, newest first. Another machine's folders come last, under a row naming
+// it; in the inbox, where machines mix, its agents say it themselves.
+import { spaces, panes, agents, focused, machines } from "herdr";
 import { ticketOf } from "./git.js";
 
 // { rows, inbox, paths, tops, folderOf }: paths and tops are what git and gh are asked about;
@@ -33,7 +34,7 @@ export function buildTree(git, closedFolders) {
   const context = { here, agentOfPane, git, nameOf };
   const folders = projectFolders(trees);
   return {
-    rows: folders.flatMap((folder) => folderRows(folder, closedFolders.has(folder.owner.space.id), context)),
+    rows: machineSections(folders).flatMap((section) => sectionRows(section, closedFolders, context)),
     folderOf: Object.fromEntries(folders.flatMap((f) => [f.owner, ...f.worktrees].map((tree) => [tree.space.id, f.owner.space]))),
     inbox: inboxRows(here, nameOf),
     paths: [...allPanes.map((p) => ({ machine: spaceOfTab[p.tab].machine, folder: p.cwd })), ...allSpaces.map((s) => ({ machine: s.machine, folder: s.folder }))].filter((f) => f.folder),
@@ -54,11 +55,11 @@ function spaceName(space, checkout) {
   return space.named || !checkout ? space.name : checkout.top.split("/").pop();
 }
 
-// Where shift+down (step 1) or shift+up (-1) lands: the next stop after where the walk last
-// landed, or after the row the focus is on when it has moved since; through the tree, then the
-// inbox as it was on entering it, then round to the top.
-export function nextStop(tree, cursor, step) {
-  const list = [...tree.rows, ...(cursor?.inbox ?? tree.inbox)];
+// Where shift+down (step 1) or shift+up (-1) lands in `list` (the tree's rows as drawn, or the
+// inbox as it was on entering it): the next stop after where the walk last landed, or after the
+// row the focus is on when it has moved since, round the ends. The tree walk leaves the inbox
+// out: its agents are rows of the tree too, so walking on into it jumped back up the tree.
+export function nextStop(list, cursor, step) {
   const found = list.findIndex((r) => (cursor ? r.key === cursor.key : r.here));
   const from = found !== -1 ? found : step > 0 ? -1 : list.length;
   for (let i = 1; i <= list.length; i++) {
@@ -78,12 +79,28 @@ function wrap(index, length) {
   return ((index % length) + length) % length;
 }
 
+// This computer's folders first, then each other machine's (`machine` is its name, null here):
+// every machine herdr knows, so one with no space yet still has a row to open one from.
+function machineSections(folders) {
+  const machineOf = (folder) => folder.owner.space.machine ?? null;
+  const known = [...machines().map((machine) => machine.name), ...folders.map(machineOf)];
+  const others = [...new Set(known)].filter((machine) => machine !== null);
+  return [null, ...others].map((machine) => ({ machine, folders: folders.filter((folder) => machineOf(folder) === machine) }));
+}
+
+// A section's folders; another machine's come under one row naming it, so no row inside has to.
+function sectionRows({ machine, folders }, closedFolders, context) {
+  const rows = folders.flatMap((folder) => folderRows(folder, closedFolders.has(folder.owner.space.id), context));
+  return machine ? [{ kind: "machine", key: `machine:${machine}`, name: machine, stop: false }, ...rows] : rows;
+}
+
 // herdr nests a repository's linked worktrees in its main checkout's space, but only for a
 // repository with both open; every other space is a folder of its own. One folder per repository:
 // a second space on the main checkout (a shell cd'd back into it) nests in the first one's too.
+// A repository is its path on its machine: the same path on another machine is another one.
 function projectFolders(trees) {
   const ownerOf = repoOwners(trees);
-  const folderOf = (t) => (t.checkout ? ownerOf.get(t.checkout.repo) : null) ?? t;
+  const folderOf = (t) => (t.checkout ? ownerOf.get(repoOf(t)) : null) ?? t;
   return trees.filter((t) => folderOf(t) === t).map((owner) => ({
     owner,
     worktrees: trees.filter((t) => t !== owner && folderOf(t) === owner),
@@ -94,9 +111,13 @@ function projectFolders(trees) {
 function repoOwners(trees) {
   const owners = new Map();
   for (const t of trees) {
-    if (t.checkout && !t.checkout.linked && !owners.has(t.checkout.repo)) owners.set(t.checkout.repo, t);
+    if (t.checkout && !t.checkout.linked && !owners.has(repoOf(t))) owners.set(repoOf(t), t);
   }
   return owners;
+}
+
+function repoOf(tree) {
+  return `${tree.space.machine ?? ""}:${tree.checkout.repo}`;
 }
 
 // A closed folder hides its rows, says how many agents it hides and the most urgent one's
@@ -169,7 +190,7 @@ function checkoutRow(key, name, checkout, space, list, target, { here, git }) {
 // What a row's second line says: the branch, whether it's a linked worktree, its pull request
 // (with the Linear issue it links) and its uncommitted changes.
 function checkoutFacts(checkout, spaceId, git) {
-  const machine = spaces().find((s) => s.id === spaceId)?.machine ?? null;
+  const machine = machineOfSpace(spaceId);
   return {
     top: machine ? null : checkout?.top ?? null, // ports are read on this machine only
     branch: checkout?.branch ?? null,
@@ -177,6 +198,11 @@ function checkoutFacts(checkout, spaceId, git) {
     changes: checkout?.changes ?? null,
     pullRequest: checkout ? git.pullRequest(machine, checkout.top) : null,
   };
+}
+
+// The machine a space lives on; null for this computer.
+function machineOfSpace(spaceId) {
+  return spaces().find((s) => s.id === spaceId)?.machine ?? null;
 }
 
 // A worktree space is named by its ticket: "ENG-4818" says more than its folder's name.
@@ -193,5 +219,5 @@ function mostUrgent(list) {
 function inboxRows(here, nameOf) {
   const waiting = agents().filter((a) => a.pinned || a.status === "blocked" || a.status === "done");
   waiting.sort((a, b) => (b.pinned - a.pinned) || (b.seq - a.seq));
-  return waiting.map((agent) => ({ kind: "inbox", key: `inbox:${agent.address}`, stop: true, agent, spaceName: nameOf[agent.space] ?? agent.space_name, here: agent.pane === here?.pane, target: { terminal: agent.address } }));
+  return waiting.map((agent) => ({ kind: "inbox", key: `inbox:${agent.address}`, stop: true, agent, spaceName: nameOf[agent.space] ?? agent.space_name, machine: machineOfSpace(agent.space), here: agent.pane === here?.pane, target: { terminal: agent.address } }));
 }

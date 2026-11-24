@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Linear",
+  "focusable": true,
+  "overlay": { "kind": "dialog", "modal": true, "frame": "none", "width": 0.82, "height": 0.82 },
+  "palette": [{ "title": "Linear", "command": "mod.open", "args": { "name": "linear-hub" }, "words": "issues tickets" }]
+}

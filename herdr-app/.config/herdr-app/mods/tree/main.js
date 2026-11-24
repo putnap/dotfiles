@@ -3,7 +3,7 @@
 // to a strip of space tiles instead of hiding it, so shift+up/down still walk it (tree.next / tree.previous).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, checking } from "herdr";
+import { run, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, notify, checking, window } from "herdr";
 import { Git, ticketOf } from "./git.js";
 import { buildTree, nextStop, latestAttention } from "./model.js";
 import { spaceColor, publishSpaceColors } from "./colors.js";
@@ -12,6 +12,7 @@ import { askCacheExpiries } from "./cache.js";
 import { askDone, doneShelf } from "./done.js";
 import { askPorts } from "./ports.js";
 import { askEconomizer, economizerShelf, changePruning } from "./economizer.js";
+import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
 
 const EXPANDED_WIDTH = 280;
 // The 20px icons with 11px either side.
@@ -39,18 +40,21 @@ export default class Tree extends View {
     this.economizer = null;
     this.economizerCwd = null;
     this.economizerOpen = false;
+    this.reviews = null; // not asked yet
     cx.spawn(async (cx) => this.receiveCommands(cx));
     if (checking()) return; // a check loads the mod once; git, gh and lsof would run for real
     this.startRefreshing(cx);
   }
 
   startRefreshing(cx) {
-    cx.timer.every(15000, (cx) => this.refreshGit(cx));
+    cx.timer.every(15000, (cx) => windowShown() && this.refreshGit(cx));
     this.refreshEachMinute(cx);
-    cx.timer.every(60000, (cx) => this.refreshEachMinute(cx)); // also redraws the relative times
+    cx.timer.every(60000, (cx) => windowShown() && this.refreshEachMinute(cx)); // also redraws the relative times
     this.refreshAccounts(cx);
-    cx.timer.every(30000, (cx) => this.refreshAccounts(cx));
-    cx.timer.every(60000, (cx) => this.refreshEconomizer(cx, focused()?.cwd));
+    cx.timer.every(30000, (cx) => windowShown() && this.refreshAccounts(cx));
+    cx.timer.every(60000, (cx) => windowShown() && this.refreshEconomizer(cx, focused()?.cwd));
+    this.refreshReviews(cx);
+    cx.timer.every(180000, (cx) => windowShown() && this.refreshReviews(cx));
   }
 
   render(cx) {
@@ -82,7 +86,20 @@ export default class Tree extends View {
 
   refreshAccounts(cx) {
     cx.spawn(async (cx) => {
-      this.accounts = await askAccounts();
+      this.accounts = await askAccounts(this.accountsOpen);
+      cx.notify();
+    });
+  }
+
+  // What changed since the answer before is said as a toast that opens the hub's Reviews; the
+  // first answer only sets what "before" is.
+  refreshReviews(cx) {
+    cx.spawn(async (cx) => {
+      const reviews = await askReviews();
+      if (!reviews) return;
+      const events = this.reviews ? reviewEvents(this.reviews, reviews) : [];
+      for (const event of events) notify({ ...event, action: { name: "tree.reviews" } });
+      this.reviews = reviews;
       cx.notify();
     });
   }
@@ -123,13 +140,12 @@ export default class Tree extends View {
   // press starts from wherever the focus is now. Walking only the inbox skips the tree.
   walk(step, inboxOnly) {
     const tree = buildTree(this.git, this.closedFolders);
-    const walked = inboxOnly ? { ...tree, rows: [] } : tree;
     const cursor = this.cursor?.pane === focused()?.pane && (!inboxOnly || this.cursor.inbox) ? this.cursor : null;
-    const row = nextStop(walked, cursor, step);
+    const list = inboxOnly ? cursor?.inbox ?? tree.inbox : tree.rows;
+    const row = nextStop(list, cursor, step);
     if (!row) return;
     land(row);
-    const inbox = row.kind === "inbox" ? cursor?.inbox ?? tree.inbox : null;
-    this.cursor = { key: row.key, pane: focused()?.pane, inbox };
+    this.cursor = { key: row.key, pane: focused()?.pane, inbox: inboxOnly ? list : null };
   }
 
   jumpToAttention() {
@@ -147,6 +163,7 @@ const TREE_COMMANDS = {
   "inbox-next": (view) => view.walk(1, true),
   "inbox-previous": (view) => view.walk(-1, true),
   attention: (view) => view.jumpToAttention(),
+  reviews: () => openReviews(),
 };
 
 // Double-clicking the divider folds or unfolds the sidebar elsewhere; the layout's divider takes
@@ -171,9 +188,10 @@ function expandedView(tree, view) {
     .child(v_flex().id("tree-rows").flex_1().min_h(0).pb(6).gap(1).overflow_y_scrollbar()
       .children(tree.rows.map((row) => ROW_VIEWS[row.kind](t, row, view))))
     .when(tree.inbox.length > 0, (el) => el.child(inbox(t, tree.inbox, view)))
+    .when(view.reviews && hasReviews(view.reviews), (el) => el.child(reviewsShelf(t, view.reviews)))
     .when(view.done.length > 0, (el) => el.child(doneShelf(t, view.done, view.doneOpen, (_e, cx) => { view.doneOpen = !view.doneOpen; cx.notify(); }, ICONS)))
     .when(view.economizer !== null, (el) => el.child(economizerShelf(t, view.economizer, view.economizerOpen, (_e, cx) => { view.economizerOpen = !view.economizerOpen; cx.notify(); }, (cx, cwd, action, items) => view.changePruning(cx, cwd, action, items))))
-    .when(view.accounts.length > 0, (el) => el.child(accountsShelf(t, view.accounts, view.accountsOpen, (_e, cx) => { view.accountsOpen = !view.accountsOpen; cx.notify(); })));
+    .when(view.accounts.length > 0, (el) => el.child(accountsShelf(t, view.accounts, view.accountsOpen, (_e, cx) => { view.accountsOpen = !view.accountsOpen; view.refreshAccounts(cx); cx.notify(); })));
 }
 
 function withPorts(row, view) {
@@ -181,10 +199,22 @@ function withPorts(row, view) {
 }
 
 const ROW_VIEWS = {
+  machine: (t, row) => machineRow(t, row),
   folder: (t, row, view) => folderRow(t, row, view),
   agent: (t, row, view) => agentRow(t, withPorts(row, view), view.cacheExpiries[row.agent.address]),
   checkout: (t, row, view) => checkoutRow(t, withPorts(row, view)),
 };
+
+// Another machine's name over its folders, with a rule to the edge: one line for all of them,
+// and where a space on it is opened from.
+function machineRow(t, row) {
+  return h_flex().h(20).mt(12).pl(INSET).pr(INSET - 4).gap(8).flex_none().items_center()
+    .child(div().flex_none().text_size(11).font_medium().text_color(t.dim).child(row.name))
+    .child(div().flex_1().h(1).bg(t.border))
+    .child(iconButton(t, `tree-new-space-${row.name}`, `New space on ${row.name}`)
+      .on_click(() => run("space.new", { machine: row.name }))
+      .child(svg(`${ICONS}/plus.svg`).size(11).text_color(t.dim)));
+}
 
 // t3code's project folder: a shelf header with a chevron and its checkout's commits ahead of and
 // behind main; closed, it counts what it hides and shows the most urgent of them as a dot.
@@ -414,7 +444,12 @@ function inboxCard(t, row) {
       .child(div().flex_1().min_w(0).truncate().text_size(TITLE_SIZE).text_color(t.foreground).child(agentTitle(agent)))
       .when(agent.pinned, (el) => el.child(svg(`${ICONS}/pin.svg`).size(11).flex_none().text_color(t.dim)))
       .child(statusSlot(t, agent)))
-    .child(div().h(18).truncate().text_size(META_SIZE).text_color(t.dim).child(`${row.spaceName} · ${agent.tab_name}`));
+    .child(div().h(18).truncate().text_size(META_SIZE).text_color(t.dim).child(whereAgentIs(row)));
+}
+
+// The inbox mixes machines, so another machine's agent leads with its name.
+function whereAgentIs(row) {
+  return [row.machine, row.spaceName, row.agent.tab_name].filter(Boolean).join(" · ");
 }
 
 // One row's surface: hover, the focused row's highlight, and a click that lands on it.
@@ -446,7 +481,7 @@ function waitingQuestion(t, size) {
 }
 
 function workingSpinner(t, size) {
-  return div().text_size(size).text_color(t.working).frames(SPINNER_FRAMES, 140);
+  return div().text_size(size).text_color(t.working).frames(SPINNER_FRAMES, 220);
 }
 
 function statusSlot(t, agent) {
@@ -494,7 +529,7 @@ const PULL_REQUEST_COLORS = { open: "ansi2", draft: "dim", merged: "ansi5", clos
 function collapsedView(tree) {
   const t = theme();
   return v_flex().id("tree-collapsed").size_full().pt(4).pb(8).overflow_y_scrollbar()
-    .children(tree.rows.filter((row) => COLLAPSED_ICONS[row.kind]).map((row) => collapsedRow(t, row)));
+    .children(tree.rows.map((row) => COLLAPSED_VIEWS[row.kind](t, row)));
 }
 
 const COLLAPSED_ICON_SIZE = 20;
@@ -510,6 +545,13 @@ const COLLAPSED_TOOLTIPS = {
   agent: (row) => bubbleTooltip(row.agent),
   checkout: (row) => (row.branch ? `${row.name} · ${row.branch}` : row.name),
 };
+
+// Another machine's folders start under a rule; its name is a column too narrow for.
+function collapsedMachine(t) {
+  return div().flex_none().h(1).mx(8).mt(12).bg(t.border);
+}
+
+const COLLAPSED_VIEWS = { machine: collapsedMachine, folder: collapsedRow, agent: collapsedRow, checkout: collapsedRow };
 
 function collapsedRow(t, row) {
   return h_flex().id(`tree-collapsed-${row.key}`).w_full().h(28).flex_none().items_center().justify_center().cursor_pointer()
@@ -566,4 +608,9 @@ function withKey(label, action) {
 // An idle row's title: a step under the foreground. The theme's muted is too dark to read at a glance.
 function receded(t) {
   return `${t.foreground}99`;
+}
+
+// Timers keep running while the window is hidden (herdr 0.1.18); polling then only costs CPU.
+function windowShown() {
+  return window()?.visible !== false;
 }

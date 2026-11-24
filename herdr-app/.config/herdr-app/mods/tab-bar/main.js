@@ -100,7 +100,7 @@ export default class TabBar extends View {
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .when(name !== "" || c.zoomed, el => el.child(div().max_w(220).truncate().child(c.zoomed ? `${name} Z`.trim() : name)))
-        .when(c.status === "working", el => el.child(div().flex_none().text_size(10).text_color(t.working).frames(SPINNER_FRAMES, 140)))
+        .when(c.status === "working", el => el.child(div().flex_none().text_size(10).text_color(t.working).frames(SPINNER_FRAMES, 220)))
         .when(c.status === "blocked", el => el.child(div().flex_none().text_size(10).text_color(t.blocked).frames(QUESTION_FRAMES, 350)))
         .when(c.status === "done", el => el.child(div().size(6).rounded(3).bg(t.done)))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).tooltip(withKey("Close tab", "tab.close")).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));

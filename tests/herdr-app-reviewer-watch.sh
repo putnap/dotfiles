@@ -26,7 +26,7 @@ export const watchFolder = (root) => {
   return pending;
 };
 const nothing = () => null;
-export const spaces = nothing, panes = nothing, focused = nothing, exec = nothing, readTextFile = nothing, theme = nothing, settings = nothing, nextCommand = nothing, props = nothing, shared = nothing, setShared = nothing, run = nothing, agents = nothing, knownAgents = nothing, hc = nothing, notify = nothing, closeOverlay = nothing, openOverlay = nothing;
+export const spaces = nothing, panes = nothing, focused = nothing, exec = nothing, readTextFile = nothing, theme = nothing, settings = nothing, nextCommand = nothing, props = nothing, shared = nothing, setShared = nothing, run = nothing, agents = nothing, knownAgents = nothing, hc = nothing, notify = nothing, closeOverlay = nothing, openOverlay = nothing, window = nothing;
 STUB
 
 cat > "$scratch/test.mjs" <<TEST

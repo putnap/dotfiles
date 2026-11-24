@@ -4,6 +4,9 @@
 # with a row of its own, and a worktree space is drawn once, not under every main-checkout space.
 # Rows on the main checkout come first, before the main space's agent working in a worktree.
 # A worktree space's own row lands on its shell, not on whichever of its panes was last focused.
+# A space on another machine is a folder of its own under a row naming that machine, even at the
+# same path as a local repository, and its agent in the inbox says which machine it is on. A
+# machine with no space yet still has its row, which is where one is opened from.
 # Runs the model in node with the "herdr" module stubbed by the spaces and panes below.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -16,6 +19,7 @@ export const spaces = () => state.spaces;
 export const panes = () => state.panes;
 export const agents = () => state.agents;
 export const focused = () => null;
+export const machines = () => state.machines;
 export const exec = async () => ({ code: 1, stdout: "", stderr: "" });
 STUB
 cat > "$scratch/test.mjs" <<TEST
@@ -24,10 +28,13 @@ registerHooks({
   resolve: (specifier, context, next) => specifier === "herdr" ? { url: "file://$scratch/herdr.mjs", shortCircuit: true } : next(specifier, context),
 });
 const js = "/p/js", goLive = "/p/js-go-live", refactor = "/p/js-refactor", unmakaronin = "/p/js-unmakaronin", review = "/p/js-review";
-const space = (id, folder, tab) => ({ id, name: id, named: false, folder, machine: null, tabs: [{ id: tab }] });
+const space = (id, folder, tab, machine = null) => ({ id, name: id, named: false, folder, machine, tabs: [{ id: tab }] });
 globalThis.herdrState = {
+  // spare is connected with no space on it yet.
+  machines: [{ name: null, layout: "ready" }, { name: "lab", layout: "ready" }, { name: "spare", layout: "ready" }],
+  // lab: the same path on another machine, with an agent that needs you.
   // main: a shell in js and an agent in the refactor worktree; goLive: made in js-go-live, its shell now in js; wt: a worktree's agent.
-  spaces: [space("main", js, "t-main"), space("goLive", goLive, "t-go"), space("wt", unmakaronin, "t-wt"), space("review", review, "t-rv")],
+  spaces: [space("main", js, "t-main"), space("goLive", goLive, "t-go"), space("wt", unmakaronin, "t-wt"), space("review", review, "t-rv"), space("lab", js, "t-lab", "lab")],
   panes: [
     { pane: "p0", tab: "t-main", terminal: "t0", cwd: js },
     { pane: "p1", tab: "t-main", terminal: "t1", cwd: refactor },
@@ -35,11 +42,13 @@ globalThis.herdrState = {
     { pane: "p3", tab: "t-wt", terminal: "t3", cwd: unmakaronin },
     { pane: "p4", tab: "t-rv", terminal: "t4", cwd: review },
     { pane: "p5", tab: "t-rv", terminal: "t5", cwd: refactor },
+    { pane: "p6", tab: "t-lab", terminal: "lab/t6", cwd: js },
   ],
   agents: [
     { address: "t1", pane: "p1", space: "main", status: "working", seq: 1 },
     { address: "t3", pane: "p3", space: "wt", status: "working", seq: 2 },
     { address: "t5", pane: "p5", space: "review", status: "working", seq: 3 },
+    { address: "lab/t6", pane: "p6", space: "lab", status: "blocked", seq: 4 },
   ],
 };
 const checkouts = {
@@ -53,7 +62,7 @@ const git = { checkout: (_m, folder) => checkouts[folder] ?? null, pullRequest: 
 const { buildTree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
 const tree = buildTree(git, new Set());
 const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind + " " + (r.space?.id ?? r.name));
-const want = ["folder main", "checkout main", "agent t1", "agent t3", "checkout review", "agent t5"];
+const want = ["folder main", "checkout main", "agent t1", "agent t3", "checkout review", "agent t5", "machine lab", "folder lab", "agent lab/t6", "machine spare"];
 if (JSON.stringify(rows) !== JSON.stringify(want)) {
   console.error("FAIL: rows were", rows, "wanted", want);
   process.exit(1);
@@ -61,6 +70,20 @@ if (JSON.stringify(rows) !== JSON.stringify(want)) {
 const reviewTarget = tree.rows.find((r) => r.key === "checkout:review").target;
 if (reviewTarget.pane !== "p4") {
   console.error("FAIL: the review worktree's row lands on", reviewTarget, "wanted its shell p4");
+  process.exit(1);
+}
+const inbox = tree.inbox.map((r) => [r.agent.address, r.machine]);
+if (JSON.stringify(inbox) !== JSON.stringify([["lab/t6", "lab"]])) {
+  console.error("FAIL: the inbox was", inbox, "wanted the lab's agent with its machine");
+  process.exit(1);
+}
+// shift+up/down walk the tree's rows as drawn and wrap at both ends; the inbox, whose agents are
+// tree rows too, is left to its own keys.
+const { nextStop } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
+const walkRows = ["a", "b", "c"].map((key) => ({ key, stop: true, here: key === "c" }));
+const walked = [nextStop(walkRows, null, 1).key, nextStop(walkRows, { key: "a" }, -1).key, nextStop(walkRows, { key: "a" }, 1).key];
+if (JSON.stringify(walked) !== JSON.stringify(["a", "c", "b"])) {
+  console.error("FAIL: the walk went", walked, "wanted round to the top, round to the bottom, then the next row");
   process.exit(1);
 }
 console.log("ok herdr-app tree folders");

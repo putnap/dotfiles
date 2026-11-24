@@ -1,1 +1,8 @@
-{ "place": "none", "title": "Keys" }
+{
+  "place": "none",
+  "title": "Keys",
+  "palette": [
+    { "title": "New or open worktree", "command": "keys.worktree-pick", "words": "git branch checkout" },
+    { "title": "Remove worktree", "command": "keys.worktree-remove", "words": "git branch delete" }
+  ]
+}
