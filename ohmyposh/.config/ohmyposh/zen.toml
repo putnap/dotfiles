@@ -9,7 +9,7 @@ foreground = "magenta"
 background = "transparent"
 
 [transient_prompt]
-template = "{{ if .Env.SSH_CONNECTION }}<yellow>{{ .HostName }}</> {{ end }}❯ "
+template = "{{ if or .Env.SSH_CONNECTION (and .Env.HC_TERMINAL_ID (ne .Env.__CFBundleIdentifier \"dev.herdr.app\")) }}<yellow>{{ .HostName }}</> {{ end }}❯ "
 background = "transparent"
 foreground_templates = [
   "{{if gt .Code 0}}red{{end}}",
@@ -21,10 +21,11 @@ type = "prompt"
 alignment = "left"
 newline = true
 
+# A herdr pane whose window is on another Mac: its panes inherit the app's bundle id only locally.
 [[blocks.segments]]
 type = "session"
 style = "plain"
-template = "{{ if .SSHSession }}{{ .HostName }} {{ end }}"
+template = "{{ if or .SSHSession (and .Env.HC_TERMINAL_ID (ne .Env.__CFBundleIdentifier \"dev.herdr.app\")) }}{{ .HostName }} {{ end }}"
 foreground = "yellow"
 background = "transparent"
 

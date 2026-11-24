@@ -21,6 +21,13 @@ if git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then
   git_info=" ${branch}${dirty}${arrows:+ $arrows}"
 fi
 
+# Name the host when the window is elsewhere: over ssh, or in a herdr pane that didn't inherit this
+# Mac's herdr-app bundle id (same rule as the ohmyposh prompt).
+host=""
+if [ -n "$SSH_CONNECTION" ] || { [ -n "$HC_TERMINAL_ID" ] && [ "$__CFBundleIdentifier" != "dev.herdr.app" ]; }; then
+  host="$(hostname -s) "
+fi
+
 # Context usage
 ctx=""
 if [ -n "$remaining" ]; then
@@ -28,4 +35,4 @@ if [ -n "$remaining" ]; then
 fi
 
 # Colors: green path, grey git, default model+ctx
-printf '\033[32m%s\033[0m\033[2m%s\033[0m%s%s' "$cwd" "$git_info" " | ${model:+$model} - (${effort})" "$ctx"
+printf '\033[33m%s\033[0m\033[32m%s\033[0m\033[2m%s\033[0m%s%s' "$host" "$cwd" "$git_info" " | ${model:+$model} - (${effort})" "$ctx"
