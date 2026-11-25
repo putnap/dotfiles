@@ -81,6 +81,21 @@ write() {
   chmod 600 "$temporary"
   mv -f "$temporary" "$target"
 }
+# settings.json only enables a plugin; Claude downloads it, and its marketplace, through its own CLI.
+install_claude_plugins() {
+  local declared plugin marketplace
+  declared=$(dasel -i toml -o json < "$config/claude.toml")
+  while IFS= read -r plugin; do
+    if jq -e --arg plugin "$plugin" '.plugins[$plugin]' "$home/.claude/plugins/installed_plugins.json" >/dev/null 2>&1; then continue; fi
+    echo "install Claude plugin $plugin"
+    [[ $apply == true ]] || continue
+    marketplace=${plugin#*@}
+    if ! jq -e --arg name "$marketplace" '.[$name]' "$home/.claude/plugins/known_marketplaces.json" >/dev/null 2>&1; then
+      claude plugin marketplace add "$(jq -er --arg name "$marketplace" '.extraKnownMarketplaces[$name].source.repo' <<< "$declared")"
+    fi
+    claude plugin install "$plugin" --scope user
+  done < <(jq -r '.enabledPlugins | to_entries[] | select(.value) | .key' <<< "$declared")
+}
 # Prepare every merge before changing live files.
 protected='["permissions","skipDangerousModePermissionPrompt","sandbox_mode","sandbox","sandbox_permissions","approval_policy","approvals_reviewer","ask_for_approval","projects"]'
 for name in claude codex claude-keybindings claude-theme; do
@@ -185,6 +200,7 @@ if [[ $integrations == true ]]; then
       claude mcp add --scope user atuin -- /run/current-system/sw/bin/atuin mcp
     fi
   fi
+  install_claude_plugins
 fi
 registry=$home/.config/herdr/plugins.json
 [[ ! -f $registry ]] || cp "$registry" "$scratch/registry"

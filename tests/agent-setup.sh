@@ -108,8 +108,28 @@ case "$1" in
 esac
 MOCK
 chmod +x "$scratch/bin/herdr"
+# A fake claude records what an install would add; context-mode's marketplace is already known.
+mkdir -p "$plugin_home/.claude/plugins"
+printf '{"context-mode":{}}\n' > "$plugin_home/.claude/plugins/known_marketplaces.json"
+printf '{"plugins":{}}\n' > "$plugin_home/.claude/plugins/installed_plugins.json"
+cat > "$scratch/bin/claude" <<'MOCK'
+#!/usr/bin/env bash
+printf 'claude %s\n' "$*" >> "$TEST_CALLS"
+plugins=$HOME/.claude/plugins
+if [[ "$1 $2" == 'plugin install' ]]; then
+  jq --arg plugin "$3" '.plugins[$plugin] = [{}]' "$plugins/installed_plugins.json" > "$plugins/next" && mv "$plugins/next" "$plugins/installed_plugins.json"
+fi
+MOCK
+chmod +x "$scratch/bin/claude"
 : > "$TEST_CALLS"
 HOME=$plugin_home PATH=$scratch/bin:$PATH bash "$repo/agents/.config/agent-setup/apply.sh" --repo "$repo" --home "$plugin_home" --apply --integrations >/dev/null
 grep -qx 'plugin install kryptamine/herdr-auto-title --yes' "$TEST_CALLS"
 if grep -q 'plugin install devswha/ovis' "$TEST_CALLS"; then echo 'installed plugin reinstalled' >&2; exit 1; fi
-echo 'Plugin tests passed: missing GitHub plugins install, installed ones are skipped.'
+grep -qx 'claude plugin marketplace add karanb192/claude-code-mods' "$TEST_CALLS"
+if grep -q 'claude plugin marketplace add mksglu/context-mode' "$TEST_CALLS"; then echo 'known marketplace added again' >&2; exit 1; fi
+grep -qx 'claude plugin install context-mode@context-mode --scope user' "$TEST_CALLS"
+grep -qx 'claude plugin install cache-tax@claude-code-mods --scope user' "$TEST_CALLS"
+: > "$TEST_CALLS"
+HOME=$plugin_home PATH=$scratch/bin:$PATH bash "$repo/agents/.config/agent-setup/apply.sh" --repo "$repo" --home "$plugin_home" --apply --integrations >/dev/null
+if grep -q '^claude plugin' "$TEST_CALLS"; then echo 'installed Claude plugin reinstalled' >&2; exit 1; fi
+echo 'Plugin tests passed: missing GitHub and Claude plugins install, installed ones are skipped.'

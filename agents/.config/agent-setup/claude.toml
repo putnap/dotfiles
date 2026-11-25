@@ -14,10 +14,28 @@ disabledMcpjsonServers = ["expo", "figma", "outline", "slack"]
 
 [env]
 DISABLE_AUTOUPDATER = "1"
+# DISABLE_AUTOUPDATER also stops plugin updates; this keeps those on.
+FORCE_AUTOUPDATE_PLUGINS = "1"
 
 [statusLine]
 type = "command"
 command = "bash ~/.claude/statusline-command.sh"
+
+# apply.sh --integrations installs any of these that are missing.
+[enabledPlugins]
+"context-mode@context-mode" = true
+"cache-tax@claude-code-mods" = true
+
+[extraKnownMarketplaces.context-mode]
+autoUpdate = true
+source = { source = "github", repo = "mksglu/context-mode" }
+
+[extraKnownMarketplaces.claude-code-mods]
+autoUpdate = true
+source = { source = "github", repo = "karanb192/claude-code-mods" }
+
+[pluginConfigs."cache-tax@claude-code-mods".options]
+autoWarm = "on"
 
 [voice]
 enabled = true

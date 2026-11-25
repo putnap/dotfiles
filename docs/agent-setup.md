@@ -95,7 +95,7 @@ Fork shortcuts also work while only the herdr package is Stowed: they resolve th
 ## Intentional differences
 
 - Models, reasoning effort, permission systems, queuing/planning, collaboration, native rendering, memory and remote-access features remain separate.
-- Claude plugins are enabled through its preference fragment. Native provider plugins are not converted to another provider's packaging format.
+- Claude plugins and their marketplaces are declared in its preference fragment; apply with `--integrations` installs missing ones, and they auto-update. Native provider plugins are not converted to another provider's packaging format.
 - Installed provider/third-party plugin caches and credentials are not copied into dotfiles.
 
 ## Voice
