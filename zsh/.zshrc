@@ -11,7 +11,7 @@ fi
 source "${ZINIT_HOME}/zinit.zsh"
 
 # Prompt
-if [ "$TERM_PROGRAM" != "Apple_Terminal" ]; then
+if [ "$TERM_PROGRAM" != "Apple_Terminal" ] && (( $+commands[oh-my-posh] )); then
   eval "$(oh-my-posh init zsh --config $HOME/.config/ohmyposh/zen.toml)"
 fi
 
@@ -99,13 +99,12 @@ alias vim='nvim'
 alias v='nvim'
 alias c='clear'
 alias lg='lazygit'
-alias as='aerospace'
 alias d='docker'
 
 alias -g NE='2>/dev/null'
 alias -g NO='>/dev/null' # Redirect stdout to /dev/null
 alias -g NUL='>/dev/null 2>&1' # Redirect both stdout and stderr to /dev/null
-alias -g C='| pbcopy' # Copy output to clipboard (macOS)
+alias -g C='| clip' # Copy output to the clipboard
 
 # git aliases
 alias gaa="git add --all"
@@ -125,10 +124,10 @@ alias glog="git log --pretty=oneline --decorate --abbrev-commit -n 10"
 alias gk="git commit -m"
 alias gwa="git-worktree-add"
 
-# Shell integrations
-eval "$(fzf --zsh)"
-eval "$(zoxide init --cmd cd zsh)"
-eval "$(atuin init zsh)"
+# Shell integrations, for the tools this machine has (a fresh Linux box may lack some)
+(( $+commands[fzf] )) && eval "$(fzf --zsh)"
+(( $+commands[zoxide] )) && eval "$(zoxide init --cmd cd zsh)"
+(( $+commands[atuin] )) && eval "$(atuin init zsh)"
 
 # carapace shell integration
 # export NVM_DIR="$HOME/.nvm"
@@ -140,14 +139,28 @@ zstyle ':completion:*' format $'\e[2;37mCompleting %d\e[m'
 # zsh's native completions beat carapace's for these, and carapace's pre-quoted
 # matches (compadd -Q) break under fzf-tab on paths with spaces (fzf-tab#503).
 export CARAPACE_EXCLUDES='cat,ls,cp,mv,rm,ln,mkdir,touch,head,tail,less,more,open,nvim,vim,git,docker,docker-compose,kubectl'
-source <(carapace _carapace)
+(( $+commands[carapace] )) && source <(carapace _carapace)
 
-source <(COMPLETE=zsh tms)
+(( $+commands[tms] )) && source <(COMPLETE=zsh tms)
 
 # Paths
 export GOPATH=$HOME/go
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-export PATH="$PATH:$HOME/.local/bin:$GOPATH/bin:/usr/local/share/dotnet:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools"
+export PATH="$PATH:$HOME/.local/bin:$GOPATH/bin"
+
+# lazygit reads ~/Library/Application Support/lazygit on macOS (Stow links it there); elsewhere the same file.
+if [[ $OSTYPE != darwin* ]]; then
+  export LG_CONFIG_FILE="$HOME/dotfiles/lazygit/Library/Application Support/lazygit/config.yml"
+fi
+
+# macOS only: its apps and the paths its installers use
+if [[ $OSTYPE == darwin* ]]; then
+  export ANDROID_HOME="$HOME/Library/Android/sdk"
+  export PATH="$PATH:/usr/local/share/dotnet:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools"
+  alias as='aerospace'
+  function ff() {
+    aerospace list-windows --all | fzf --bind 'enter:execute(bash -c "aerospace focus --window-id {1}")+abort'
+  }
+fi
 
 # yazi helper function
 function y() {
@@ -159,8 +172,13 @@ function y() {
 	rm -f -- "$tmp"
 }
 
-function ff() {
-    aerospace list-windows --all | fzf --bind 'enter:execute(bash -c "aerospace focus --window-id {1}")+abort'
+# The clipboard from any machine: pbcopy on macOS, else OSC 52, which the terminal (Ghostty, herdr) takes over ssh too.
+function clip() {
+  if [[ $OSTYPE == darwin* ]]; then
+    pbcopy
+  else
+    printf '\e]52;c;%s\a' "$(base64 | tr -d '\n')" >"$TTY"
+  fi
 }
 
 function clear-neovim() {
@@ -176,9 +194,9 @@ function clear-screen-and-scrollback() {
 zle -N clear-screen-and-scrollback
 bindkey '^Gl' clear-screen-and-scrollback
 
-# Copy current command buffer to clipboard (macOS)
+# Copy current command buffer to the clipboard
 function copy-buffer-to-clipboard() {
-  echo -n "$BUFFER" | pbcopy
+  echo -n "$BUFFER" | clip
   zle -M "Copied to clipboard"
 }
 zle -N copy-buffer-to-clipboard
@@ -225,8 +243,12 @@ add-zsh-hook chpwd auto_venv
 # add-zsh-hook chpwd auto_nvm
 
 
-# pnpm
-export PNPM_HOME="/Users/papu/Library/pnpm"
+# pnpm, where its installer puts it on each system
+if [[ $OSTYPE == darwin* ]]; then
+  export PNPM_HOME="$HOME/Library/pnpm"
+else
+  export PNPM_HOME="$HOME/.local/share/pnpm"
+fi
 case ":$PATH:" in
   *":$PNPM_HOME/bin:"*) ;;
   *) export PATH="$PNPM_HOME/bin:$PATH" ;;
@@ -239,3 +261,5 @@ esac
 # formula pulls in and /etc/zshrc's `brew shellenv` puts first.
 path=(~/.vite-plus/bin ${path:#$HOME/.vite-plus/bin})
 
+# Vite+ bin (https://viteplus.dev)
+[[ -f ~/.vite-plus/env ]] && . ~/.vite-plus/env

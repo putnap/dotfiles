@@ -7,7 +7,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "/run/current-system/sw/bin/atuin hook claude-code"
+              "command": "atuin hook claude-code"
             }
           ]
         }
@@ -18,7 +18,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "/run/current-system/sw/bin/atuin hook claude-code"
+              "command": "atuin hook claude-code"
             }
           ]
         }
@@ -29,7 +29,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "/run/current-system/sw/bin/atuin hook claude-code"
+              "command": "atuin hook claude-code"
             }
           ]
         }
@@ -44,7 +44,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "/run/current-system/sw/bin/atuin hook codex"
+              "command": "atuin hook codex"
             }
           ]
         }
@@ -55,7 +55,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "/run/current-system/sw/bin/atuin hook codex"
+              "command": "atuin hook codex"
             }
           ]
         }
@@ -66,7 +66,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "/run/current-system/sw/bin/atuin hook codex"
+              "command": "atuin hook codex"
             }
           ]
         }

@@ -1,0 +1,19 @@
+# My tools on Linux machines such as the dev box (install.sh installs them; the dev box also upgrades them daily),
+# at their latest releases: the shell and what agent-setup needs. The Macs get them from the nix flake.
+[tools]
+atuin = "latest"
+bat = "latest"
+btop = "latest"
+carapace = "latest"
+dasel = "latest"
+delta = "latest"
+eza = "latest"
+fd = "latest"
+fzf = "latest"
+jq = "latest"
+lazygit = "latest"
+neovim = "latest"
+oh-my-posh = "latest"
+ripgrep = "latest"
+yazi = "latest"
+zoxide = "latest"

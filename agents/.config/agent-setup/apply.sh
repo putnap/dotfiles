@@ -11,7 +11,14 @@ while (($#)); do
     *) echo "Unknown argument: $1" >&2; exit 1;;
   esac
 done
-for tool in jq dasel stow; do command -v "$tool" >/dev/null || { echo "Missing $tool; apply the Nix flake first." >&2; exit 1; }; done
+for tool in jq dasel stow; do command -v "$tool" >/dev/null || { echo "Missing $tool: the Nix flake installs it on a Mac, mise on Linux." >&2; exit 1; }; done
+# herdr's and workmux's settings go only where herdr runs (a Mac); the dev box runs herdr-core alone.
+packages=(agents claude)
+has_herdr=false
+if command -v herdr >/dev/null; then
+  has_herdr=true
+  packages+=(herdr workmux)
+fi
 if [[ -n $rollback ]]; then
   while IFS= read -r entry; do
     target=$(jq -r '.path' <<< "$entry")
@@ -31,7 +38,7 @@ repo=$(cd "$repo" && pwd -P)
 home=$(cd "$home" && pwd -P)
 real_home=$(cd "$HOME" && pwd -P)
 [[ $integrations == false || $home == "$real_home" ]] || { echo 'Integration installation requires the real home.' >&2; exit 1; }
-if [[ $apply == true && $home == "$real_home" ]]; then
+if [[ $apply == true && $home == "$real_home" && $has_herdr == true ]]; then
   status=$(herdr status --json)
   if jq -e '.server.running and (.server.compatible == false)' <<< "$status" >/dev/null; then
     echo 'Herdr server/CLI mismatch. Finish active work and restart herdr before applying. No live settings changed.' >&2
@@ -153,7 +160,7 @@ for agent in claude codex; do
 done
 
 # Reject directory conflicts before writing any merged settings.
-for package in agents claude herdr workmux; do
+for package in "${packages[@]}"; do
   while IFS= read -r -d '' source; do
     target=$home/${source#"$repo/$package/"}
     if [[ -e $target && $target -ef $source ]]; then continue; fi
@@ -167,7 +174,7 @@ done
 [[ ! -f $scratch/hooks ]] || write "$home/.codex/hooks.json" "$scratch/hooks"
 [[ ! -f $scratch/claude-keybindings ]] || write "$home/.claude/keybindings.json" "$scratch/claude-keybindings"
 [[ ! -f $scratch/claude-theme ]] || write "$home/.claude/themes/catppuccin-mocha.json" "$scratch/claude-theme"
-for package in agents claude herdr workmux; do
+for package in "${packages[@]}"; do
   while IFS= read -r -d '' source; do
     target=$home/${source#"$repo/$package/"}
     if [[ -e $target && $target -ef $source ]]; then continue; fi
@@ -180,8 +187,8 @@ for package in agents claude herdr workmux; do
     fi
   done < <(find "$repo/$package" \( -name .DS_Store -o -name __pycache__ \) -prune -o \( -type f -o -type l \) -print0)
 done
-if [[ $apply == true ]]; then stow --no-folding --ignore='__pycache__|\.DS_Store' --dir "$repo" --target "$home" agents claude herdr workmux; fi
-if [[ $integrations == true ]]; then
+if [[ $apply == true ]]; then stow --no-folding --ignore='__pycache__|\.DS_Store' --dir "$repo" --target "$home" "${packages[@]}"; fi
+if [[ $integrations == true && $has_herdr == true ]]; then
   integration_status=$(herdr integration status)
   while IFS= read -r agent; do
     case "$agent" in claude|codex) ;; *) echo "Unknown integration: $agent" >&2; exit 1;; esac
@@ -192,40 +199,45 @@ if [[ $integrations == true ]]; then
       herdr integration install "$agent"
     fi
   done < <(dasel -i toml -o json < "$repo/herdr/.config/herdr/plugins/config/agents/config.toml" | jq -r '.integrations[]')
+fi
+# Claude's MCP server and plugins need Claude Code itself, which a fresh Linux machine may lack.
+if [[ $integrations == true ]] && command -v claude >/dev/null; then
   # Claude keeps user MCP servers in ~/.claude.json, which it rewrites constantly, so add once.
   if ! jq -e '.mcpServers.atuin' "$home/.claude.json" >/dev/null 2>&1; then
     echo "add Claude MCP server atuin"
     if [[ $apply == true ]]; then
       save "$home/.claude.json"
-      claude mcp add --scope user atuin -- /run/current-system/sw/bin/atuin mcp
+      claude mcp add --scope user atuin -- "$(command -v atuin)" mcp
     fi
   fi
   install_claude_plugins
 fi
-registry=$home/.config/herdr/plugins.json
-[[ ! -f $registry ]] || cp "$registry" "$scratch/registry"
-[[ -f $scratch/registry ]] || printf '[]\n' > "$scratch/registry"
-for plugin in "$repo"/herdr/.config/herdr/local-plugins/*; do
-  [[ -f $plugin/herdr-plugin.toml ]] || continue
-  id=$(dasel -i toml -o json < "$plugin/herdr-plugin.toml" | jq -er '.id')
-  digest=$(shasum -a 256 "$plugin/herdr-plugin.toml" | cut -d ' ' -f 1)
-  jq --arg id "$id" --arg digest "$digest" '._plugins[$id] = $digest' "$scratch/owned" > "$scratch/next"
-  mv "$scratch/next" "$scratch/owned"
-  if jq -e --arg id "$id" --arg root "$plugin" 'any(.[]; .plugin_id == $id and .plugin_root == $root and .enabled)' "$scratch/registry" >/dev/null &&
-     jq -e --arg id "$id" --arg digest "$digest" '._plugins[$id] == $digest' "$scratch/previous" >/dev/null; then continue; fi
-  echo "register herdr plugin $id"
-  if [[ $apply == true && $home == "$real_home" ]]; then save "$registry"; herdr plugin link "$plugin"; fi
-done
-# GitHub plugins clone and build over the network, so they install with the integrations.
-if [[ $integrations == true ]]; then
-  while IFS= read -r source; do
-    if jq -e --arg source "$source" 'any(.[]; .source.kind == "github" and "\(.source.owner)/\(.source.repo)" == $source)' "$scratch/registry" >/dev/null; then continue; fi
-    echo "install herdr plugin $source"
-    if [[ $apply == true ]]; then save "$registry"; herdr plugin install "$source" --yes; fi
-  done < <(dasel -i toml -o json < "$repo/herdr/.config/herdr/plugins/config/agents/config.toml" | jq -r '.plugins[]')
+if [[ $has_herdr == true ]]; then
+  registry=$home/.config/herdr/plugins.json
+  [[ ! -f $registry ]] || cp "$registry" "$scratch/registry"
+  [[ -f $scratch/registry ]] || printf '[]\n' > "$scratch/registry"
+  for plugin in "$repo"/herdr/.config/herdr/local-plugins/*; do
+    [[ -f $plugin/herdr-plugin.toml ]] || continue
+    id=$(dasel -i toml -o json < "$plugin/herdr-plugin.toml" | jq -er '.id')
+    digest=$(shasum -a 256 "$plugin/herdr-plugin.toml" | cut -d ' ' -f 1)
+    jq --arg id "$id" --arg digest "$digest" '._plugins[$id] = $digest' "$scratch/owned" > "$scratch/next"
+    mv "$scratch/next" "$scratch/owned"
+    if jq -e --arg id "$id" --arg root "$plugin" 'any(.[]; .plugin_id == $id and .plugin_root == $root and .enabled)' "$scratch/registry" >/dev/null &&
+       jq -e --arg id "$id" --arg digest "$digest" '._plugins[$id] == $digest' "$scratch/previous" >/dev/null; then continue; fi
+    echo "register herdr plugin $id"
+    if [[ $apply == true && $home == "$real_home" ]]; then save "$registry"; herdr plugin link "$plugin"; fi
+  done
+  # GitHub plugins clone and build over the network, so they install with the integrations.
+  if [[ $integrations == true ]]; then
+    while IFS= read -r source; do
+      if jq -e --arg source "$source" 'any(.[]; .source.kind == "github" and "\(.source.owner)/\(.source.repo)" == $source)' "$scratch/registry" >/dev/null; then continue; fi
+      echo "install herdr plugin $source"
+      if [[ $apply == true ]]; then save "$registry"; herdr plugin install "$source" --yes; fi
+    done < <(dasel -i toml -o json < "$repo/herdr/.config/herdr/plugins/config/agents/config.toml" | jq -r '.plugins[]')
+  fi
 fi
 write "$state" "$scratch/owned"
-if [[ $apply == true && $home == "$real_home" ]] && herdr status --json | jq -e '.server.running' >/dev/null; then
+if [[ $apply == true && $home == "$real_home" && $has_herdr == true ]] && herdr status --json | jq -e '.server.running' >/dev/null; then
   herdr server reload-config
 fi
 [[ $count == 0 ]] || echo "Rollback manifest: $backup/manifest.json"

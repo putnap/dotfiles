@@ -11,9 +11,11 @@ records = true
 [ai]
 enabled = true
 
-# The flake's launchd agent runs the daemon, so atuin must not install its own.
+# The flake's launchd agent runs the daemon on a Mac, so atuin must not install its own. On Linux, with
+# no such agent, the first command that needs the daemon starts it.
 [daemon]
 enabled = true
+autostart = true
 
 [threads]
 capture = true
