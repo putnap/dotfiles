@@ -9,6 +9,8 @@ preferredNotifChannel = "notifications_disabled"
 remoteControlAtStartup = true
 voiceEnabled = true
 notify_claude_update = false
+# Through ANTHROPIC_BASE_URL (the proxy) the cache defaults to 5 minutes; a pause longer than that rewrites the whole context.
+promptCacheTtl = "1h"
 # Repo MCP servers I never use; each still lists its tool names in every session.
 disabledMcpjsonServers = ["expo", "figma", "outline", "slack"]
 
