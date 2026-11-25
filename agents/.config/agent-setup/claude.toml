@@ -9,6 +9,7 @@ preferredNotifChannel = "notifications_disabled"
 remoteControlAtStartup = true
 voiceEnabled = true
 notify_claude_update = false
+autoMemoryEnabled = false
 # Through ANTHROPIC_BASE_URL (the proxy) the cache defaults to 5 minutes; a pause longer than that rewrites the whole context.
 promptCacheTtl = "1h"
 # Repo MCP servers I never use; each still lists its tool names in every session.
@@ -18,6 +19,8 @@ disabledMcpjsonServers = ["expo", "figma", "outline", "slack"]
 DISABLE_AUTOUPDATER = "1"
 # DISABLE_AUTOUPDATER also stops plugin updates; this keeps those on.
 FORCE_AUTOUPDATE_PLUGINS = "1"
+# Without this, auto memory can turn itself back on despite autoMemoryEnabled.
+CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"
 
 [statusLine]
 type = "command"
