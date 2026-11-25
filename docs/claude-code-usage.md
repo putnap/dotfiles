@@ -17,7 +17,7 @@ Based on one real case (Nov 4–5, 2026): a 111 MB session on Opus lost 10–15%
 - Subagents wrote about as many tokens as the main session (3.3M vs 3.5M on Nov 5).
 - Even with a warm cache, a 650K context re-reads 650K tokens on every turn.
 - Agent progress summaries were also burning tokens. This is fixed upstream, so update Claude Code and drop the `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES` workaround once you have the fix.
-- Not proven: whether context-mode helps. Treat it as an experiment.
+- context-mode, measured on 25 Nov: it kept about 248K tokens out of a week of sessions, around 1% of that week's cost, so it was removed.
 - Not known: how Anthropic weights cache reads against limits.
 
 ## What to do

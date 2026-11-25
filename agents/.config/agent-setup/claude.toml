@@ -27,12 +27,7 @@ command = "bash ~/.claude/statusline-command.sh"
 
 # apply.sh --integrations installs any of these that are missing.
 [enabledPlugins]
-"context-mode@context-mode" = true
 "cache-tax@claude-code-mods" = true
-
-[extraKnownMarketplaces.context-mode]
-autoUpdate = true
-source = { source = "github", repo = "mksglu/context-mode" }
 
 [extraKnownMarketplaces.claude-code-mods]
 autoUpdate = true
