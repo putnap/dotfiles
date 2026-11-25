@@ -85,7 +85,6 @@
                 gh-dash
                 atuin
                 herdr
-                herdr-core # hc, the server the herdr-app cask's window runs on
                 herdrLinear
                 bun # Ovis's herdr plugin builds and runs on it
                 cloudflared
@@ -363,6 +362,8 @@
       # A lab (papulab): the always-on Mac that herdr drives over ssh. Its Claude accounts sit
       # behind CLIProxyAPI; keys live in ~/.cli-proxy-api, never in this public repo.
       lab = name: user: { pkgs, ... }: {
+        # Its panes show in the main Mac's herdr-app window, so the prompt names this Mac (ohmyposh zen.toml).
+        environment.variables.PROMPT_SHOWS_HOST = "1";
         networking.hostName = name;
         networking.computerName = name;
         networking.localHostName = name;
@@ -429,22 +430,23 @@
         };
       };
 
-      # Every shell, herdr's included, sends Claude Code through papulab's proxy once this Mac
-      # has the proxy's client key in ~/.cli-proxy-api.
-      claudeThroughProxy = url: {
-        environment.extraInit = ''
-          if [ -r "$HOME/.cli-proxy-api/client-key" ]; then
+      # Every shell, herdr's included, sends Claude Code through a CLIProxyAPI once this Mac has the
+      # proxy's client key in ~/.cli-proxy-api/<key>. shellInit, not extraInit: herdr's terminals
+      # inherit nix-darwin's run-once flag with stale values.
+      claudeThroughProxy = url: key: {
+        programs.zsh.shellInit = ''
+          if [ -r "$HOME/.cli-proxy-api/${key}" ]; then
             export ANTHROPIC_BASE_URL=${url}
-            export ANTHROPIC_AUTH_TOKEN="$(cat "$HOME/.cli-proxy-api/client-key")"
+            export ANTHROPIC_AUTH_TOKEN="$(cat "$HOME/.cli-proxy-api/${key}")"
           fi
         '';
       };
 
-      # What a role adds to every Mac's configuration: the main Mac sends Claude Code to the lab's
-      # proxy over the tailnet, a lab runs the proxy and sends its own to it.
+      # What a role adds to every Mac's configuration: the main Mac sends Claude Code to the dev box's
+      # pool over the tailnet (its calls leave through the office), a lab runs its own proxy and uses it.
       roleModules = name: user: {
-        main = [ (claudeThroughProxy "http://lab.putna.dev") ];
-        lab = [ (lab name user) (claudeThroughProxy "http://127.0.0.1:8317") ];
+        main = [ (claudeThroughProxy "http://devbox:8317" "devbox-key") ];
+        lab = [ (lab name user) (claudeThroughProxy "http://127.0.0.1:8317" "client-key") ];
       };
 
       mkMac = name: machine: nix-darwin.lib.darwinSystem {
