@@ -81,6 +81,15 @@ try:
     print('tmux split keys passed: terminal encodings and pane geometry')
 finally:
     tmux('kill-session', '-t', 'keys')
+    # The client blocks writing its exit output to an unread pty, so keep reading until it exits.
+    for _ in range(250):
+        if client.poll() is not None:
+            break
+        try:
+            if select.select([master], [], [], 0.02)[0] and not os.read(master, 65536):
+                break
+        except OSError:
+            break
     client.wait(timeout=5)
     os.close(master)
 PY
