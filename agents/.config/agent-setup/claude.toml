@@ -1,5 +1,4 @@
 cleanupPeriodDays = 120
-model = "claude-fable-5-1[1m]"
 outputStyle = "Concise"
 feedbackDrafts = "off"
 effortLevel = "high"
