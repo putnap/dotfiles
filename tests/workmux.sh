@@ -152,23 +152,6 @@ C
   tmux set-option -g @thm_fg '#abcdef'
   bash "$repo/tmux/.config/tmux/scripts/workmux.sh" start
   jq -e '.theme.custom.text == "#abcdef"' "$XDG_CONFIG_HOME/workmux/config.yaml" >/dev/null
-  # Use the existing Peon test interface; no sound or desktop banner escapes the fixture.
-  export CLAUDE_PEON_DIR=$scratch/peon PEON_TEST=1
-  mkdir -p "$CLAUDE_PEON_DIR/scripts"
-  ln -s "$HOME/.claude/hooks/peon-ping/packs" "$CLAUDE_PEON_DIR/packs"
-  dasel -i toml -o json < "$repo/agents/.config/agent-setup/peon.toml" > "$scratch/preferences"
-  jq -s '.[0] * .[1] * {notification_style:"standard",use_sound_effects_device:true,debug:true}' "$HOME/.claude/hooks/peon-ping/config.json" "$scratch/preferences" > "$CLAUDE_PEON_DIR/config.json"
-  for name in peon-play notify.sh; do
-    printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> %q\n' "$CLAUDE_PEON_DIR/$name.calls" > "$CLAUDE_PEON_DIR/scripts/$name"
-    chmod +x "$CLAUDE_PEON_DIR/scripts/$name"
-  done
-  for status in done done waiting waiting working done; do
-    printf '{"session_id":"native-test","cwd":"/tmp"}' | bash "$repo/agents/.config/agent-setup/workmux-hook.sh" codex "$status"
-  done
-  for name in peon-play notify.sh; do
-    [[ $(wc -l < "$CLAUDE_PEON_DIR/$name.calls" | tr -d ' ') == 3 ]]
-  done
-  printf 'workmux notifications passed: completion, waiting, duplicate suppression\n'
   # Round-trip a real tmux-resurrect save, using harmless binaries as both agents and Neovim.
   plugin=$HOME/.tmux/plugins/tmux-resurrect
   mkdir -p "$scratch/home/.tmux/plugins" "$scratch/home/.config/tmux"

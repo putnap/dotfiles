@@ -43,7 +43,6 @@ Prefix is `Ctrl+\`, as in herdr.
 | prefix j/k / prefix Alt+1..9 | Sidebar next/previous/direct agent |
 | prefix f/F | Fork exact Claude/Codex session into pane/window |
 | prefix Alt+c | Choose Claude or Codex for a new window |
-| prefix Alt+m | Toggle Peon sound |
 | prefix g/h | Lazygit/GitHub dashboard |
 | prefix G | Create worktree; ask branch, base and directory name |
 | prefix Ctrl+g | Open an existing Git worktree, including agent-created ones |
@@ -99,9 +98,6 @@ recovery uses prefix R (or continuum); the save hook covers agent panes in the
 main checkout too. Existing tmux saves made before this setup do not have exact
 agent IDs. Save once with prefix S after launching fresh agents.
 
-Notifications use the installed Peon hooks and its native tmux click-to-focus
-handling. Herdr events continue to use their existing notification route.
-
 ## Verification
 
 ```sh
@@ -109,7 +105,6 @@ bash tests/agent-setup.sh
 bash tests/workmux.sh
 bash tests/herdr-footer-metrics.sh
 bash tests/herdr-footer-startup.sh
-bash tests/integration-herdr.sh
 HERDR_CONFIG_PATH="$PWD/herdr/.config/herdr/config.toml" herdr config check
 ```
 

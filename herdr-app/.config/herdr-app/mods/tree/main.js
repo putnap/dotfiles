@@ -11,7 +11,6 @@ import { askAccounts, accountsShelf } from "./accounts.js";
 import { askCacheExpiries } from "./cache.js";
 import { askDone, doneShelf } from "./done.js";
 import { askPorts } from "./ports.js";
-import { askEconomizer, economizerShelf, changePruning } from "./economizer.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
 
 const EXPANDED_WIDTH = 280;
@@ -37,9 +36,6 @@ export default class Tree extends View {
     this.doneOpen = false;
     this.accounts = [];
     this.accountsOpen = false;
-    this.economizer = null;
-    this.economizerCwd = null;
-    this.economizerOpen = false;
     this.reviews = null; // not asked yet
     cx.spawn(async (cx) => this.receiveCommands(cx));
     if (checking()) return; // a check loads the mod once; git, gh and lsof would run for real
@@ -52,7 +48,6 @@ export default class Tree extends View {
     cx.timer.every(60000, (cx) => windowShown() && this.refreshEachMinute(cx)); // also redraws the relative times
     this.refreshAccounts(cx);
     cx.timer.every(30000, (cx) => windowShown() && this.refreshAccounts(cx));
-    cx.timer.every(60000, (cx) => windowShown() && this.refreshEconomizer(cx, focused()?.cwd));
     this.refreshReviews(cx);
     cx.timer.every(180000, (cx) => windowShown() && this.refreshReviews(cx));
   }
@@ -60,7 +55,6 @@ export default class Tree extends View {
   render(cx) {
     const tree = buildTree(this.git, this.closedFolders);
     this.refreshGit(cx, tree);
-    if (focused()?.cwd !== this.economizerCwd) this.refreshEconomizer(cx, focused()?.cwd);
     publishSpaceColors(theme(), tree.folderOf);
     setAgentOrder([...tree.inbox, ...tree.rows.filter((r) => r.kind === "agent")].map((r) => r.agent.address));
     const body = this.width < 120 ? collapsedView(tree) : expandedView(tree, this);
@@ -100,26 +94,6 @@ export default class Tree extends View {
       const events = this.reviews ? reviewEvents(this.reviews, reviews) : [];
       for (const event of events) notify({ ...event, action: { name: "tree.reviews" } });
       this.reviews = reviews;
-      cx.notify();
-    });
-  }
-
-  // Asked again when the focus moves to another folder, and each minute for what sessions changed.
-  refreshEconomizer(cx, cwd) {
-    this.economizerCwd = cwd;
-    if (!cwd) return;
-    cx.spawn(async (cx) => {
-      const economizer = await askEconomizer(cwd);
-      if (cwd !== this.economizerCwd) return; // the focus moved on while te answered
-      this.economizer = economizer;
-      cx.notify();
-    });
-  }
-
-  changePruning(cx, cwd, action, items) {
-    cx.spawn(async (cx) => {
-      await changePruning(cwd, action, items);
-      this.economizer = await askEconomizer(cwd);
       cx.notify();
     });
   }
@@ -190,7 +164,6 @@ function expandedView(tree, view) {
     .when(tree.inbox.length > 0, (el) => el.child(inbox(t, tree.inbox, view)))
     .when(view.reviews && hasReviews(view.reviews), (el) => el.child(reviewsShelf(t, view.reviews)))
     .when(view.done.length > 0, (el) => el.child(doneShelf(t, view.done, view.doneOpen, (_e, cx) => { view.doneOpen = !view.doneOpen; cx.notify(); }, ICONS)))
-    .when(view.economizer !== null, (el) => el.child(economizerShelf(t, view.economizer, view.economizerOpen, (_e, cx) => { view.economizerOpen = !view.economizerOpen; cx.notify(); }, (cx, cwd, action, items) => view.changePruning(cx, cwd, action, items))))
     .when(view.accounts.length > 0, (el) => el.child(accountsShelf(t, view.accounts, view.accountsOpen, (_e, cx) => { view.accountsOpen = !view.accountsOpen; view.refreshAccounts(cx); cx.notify(); })));
 }
 

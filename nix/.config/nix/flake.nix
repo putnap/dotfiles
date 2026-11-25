@@ -174,7 +174,6 @@
             "lua"
             "switchaudio-osx"
             "media-control"
-            "PeonPing/tap/peon-ping"
             "tnk-studio/tools/lazykube"
             "vite-plus"
             "bjarneo/cliamp/cliamp"
@@ -187,7 +186,6 @@
           taps = map (name: { inherit name; trusted = true; }) [
             "FelixKratz/formulae"
             "nikitabobko/tap"
-            "PeonPing/tap"
             "tnk-studio/tools"
             "bjarneo/cliamp"
             "raine/workmux"

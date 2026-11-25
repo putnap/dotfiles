@@ -1,6 +1,6 @@
 # Shared Claude and Codex setup
 
-The `agents` Stow package owns the shared working agreement, portable skills and native preference fragments. Claude-specific UI files and the council skill remain in the `claude` package. Herdr owns launch/navigation and all Peon notification events. Codex's unattended-run policy is managed separately from Claude's permissions.
+The `agents` Stow package owns the shared working agreement, portable skills and native preference fragments. Claude-specific UI files remain in the `claude` package. Herdr owns launch/navigation. Codex's unattended-run policy is managed separately from Claude's permissions.
 
 ## Apply
 
@@ -38,9 +38,9 @@ Once active work is finished, run `herdr server stop`, then reopen `herdr` to us
 the new binary. Stopping a server terminates its pane processes; the declared
 restore settings preserve sessions. Setup never stops the server for you.
 
-`install.sh` runs this same setup before the other Stow packages. The flake declares Stow, jq, dasel 3+, fzf and herdr; peon-ping is declared through its Homebrew integration. `install.sh` builds the flake before it. Scripts use Bash and macOS utilities. The one download is a declared GitHub herdr plugin that is not installed yet: `herdr plugin install` clones and builds it, and a failed build fails activation.
+`install.sh` runs this same setup before the other Stow packages. The flake declares Stow, jq, dasel 3+, fzf and herdr. `install.sh` builds the flake before it. Scripts use Bash and macOS utilities. The one download is a declared GitHub herdr plugin that is not installed yet: `herdr plugin install` clones and builds it, and a failed build fails activation.
 
-All owned configuration sources use TOML, including Claude's keybindings and theme. Dasel converts TOML to native JSON where Claude or Peon requires it, and converts Codex's merged settings back to TOML. Generated backup manifests and runtime state use JSON; they are not configuration declarations. Existing `jq` resolved to Apple's signed `/usr/bin/jq`; the explicit flake entry makes it a declared Nix dependency on fresh machines.
+All owned configuration sources use TOML, including Claude's keybindings and theme. Dasel converts TOML to native JSON where Claude requires it, and converts Codex's merged settings back to TOML. Generated backup manifests and runtime state use JSON; they are not configuration declarations. Existing `jq` resolved to Apple's signed `/usr/bin/jq`; the explicit flake entry makes it a declared Nix dependency on fresh machines.
 
 The apply command refuses a running server/CLI protocol mismatch before changing agent settings. During implementation the installed CLI was 0.9.0 while the production server was 0.8.2. Do not reload the new settings into that older server. Finish or preserve active work before updating the server; stopping it terminates its pane processes. This setup never stops the production server automatically.
 
@@ -62,7 +62,6 @@ Rollback restores owned files and the plugin registry; reload herdr afterward. I
 | Claude preferences | `agents/.config/agent-setup/claude.toml` |
 | Codex preferences | `agents/.config/agent-setup/codex.toml` |
 | Atuin shell-history hooks for both agents | `agents/.config/agent-setup/atuin-hooks.json` |
-| Peon event-delivery preferences | `agents/.config/agent-setup/peon.toml` |
 | Claude keybindings and theme | `agents/.config/agent-setup/claude-{keybindings,theme}.toml` |
 | Claude statusline and output style | `claude/.claude/` |
 
@@ -80,7 +79,6 @@ The default agent is Claude, started as plain `claude`. Codex receives no transl
 | Ctrl+Shift+C | New split with configured default agent |
 | prefix + F / Shift+F | Fork focused session into pane / tab |
 | prefix + < | Rename the focused Claude session (empty: Claude names it) |
-| prefix + Alt+M | Toggle Peon sounds |
 | Ctrl+G in either agent | External editor (`EDITOR=nvim`) |
 | Ctrl+O in either agent | Native transcript view |
 | Alt+C in Codex | Copy |
@@ -94,22 +92,10 @@ context indicator.
 
 Fork shortcuts also work while only the herdr package is Stowed: they resolve the shared helper from this checkout. Older Claude processes can use their exact PID/session registration. Codex processes started before the herdr integration was installed need to be resumed in a new CLI process to register their session identity; the fork command never guesses with `--last`.
 
-## Peon
-
-Only the herdr `peon` plugin emits completion and needs-input events. Apply removes Peon entries from Claude and Codex hook configurations and removes a legacy Peon `notify` callback if present. It retains non-Peon hooks, including native herdr session-identity hooks.
-
-The bridge uses plugin events, with no background listener. It reads the current agent and sequence, rejects stale/repeated transitions, and serializes state updates. Completion uses Peon's `Notification/idle_prompt` route to avoid its global five-second Stop debounce. Herdr performs deduplication, so Peon's repeated-idle suppression is disabled. Peon's pack selection, volume and mute still apply; closely overlapping sounds can follow Peon's native playback interruption behavior.
-
-Peon's installed data stays at its existing `~/.claude/hooks/peon-ping` location for CLI/package compatibility. That path no longer implies a Claude event source. The old tmux wrapper files are retained as existing files but are not registered by this setup.
-
-Click handling stores server generation, terminal identity and provider session identity. It resolves the current pane at click time, rejecting exited/replaced sessions and old server generations. For Ghostty, it briefly marks the current herdr client's outer title, selects the matching surface and then returns title ownership to herdr. If no matching surface is found it raises Ghostty without guessing a tab. A detached server cannot raise an absent client. Notification delivery is intentionally conservative: the bridge does not suppress focused-pane banners based on ambiguous terminal/cwd heuristics.
-
 ## Intentional differences
 
 - Models, reasoning effort, permission systems, queuing/planning, collaboration, native rendering, memory and remote-access features remain separate.
-- Claude frontend-design and language-server plugins remain enabled through its preference fragment. Native provider plugins are not converted to another provider's packaging format.
-- Open Design's existing MCP registration includes application-managed sidecar IPC/bootstrap state. It remains local instead of copying stale runtime paths into Codex. Set up Codex through Open Design's supported integration when needed.
-- Council remains Claude-specific and is tracked in the Claude package. The shared `from-zero` skill creates AGENTS.md with a Claude compatibility link for new projects.
+- Claude plugins are enabled through its preference fragment. Native provider plugins are not converted to another provider's packaging format.
 - Installed provider/third-party plugin caches and credentials are not copied into dotfiles.
 
 ## Voice
@@ -122,21 +108,15 @@ Codex's `realtime_conversation` feature was marked under development by the inst
 
 ```sh
 bash tests/agent-setup.sh
-bash tests/integration-herdr.sh
 HERDR_CONFIG_PATH="$PWD/herdr/.config/herdr/config.toml" herdr config check
 ```
-
-The integration test starts and stops only its own temporary server. It uses the real Peon engine and installed sound pack, replacing audio/banner output programs with file recorders. It submits no model prompts. It requires access to local sockets and the installed executables.
 
 Verified during implementation:
 
 - Temporary-home Stow installation, second-apply idempotence and rollback.
 - Native settings merge and preservation of permissions/unrelated settings.
-- Selective removal of Peon hooks while retaining other handlers.
 - Exact provider/session fork command construction and clean failure before pane creation.
-- Transition deduplication, independent pane identities and stale-server click rejection.
-- Both plugins accepted by herdr 0.9.0 without manifest warnings.
-- Real herdr working/completion/blocked events produced exactly three Peon sound/banner calls; repeated blocked state produced no extra call.
-- Codex app-server accepted the native preference fragment; Ghostty AppleScript compiled.
+- The agents plugin accepted by herdr 0.9.0 without manifest warnings.
+- Codex app-server accepted the native preference fragment.
 
-Still requires an interactive pass after activation: real banner/audio presentation; click focus across Ghostty windows/tabs and other foreground apps; dictation; native agent launch/fork/restore; common keyboard gestures. The production server has not been stopped or reloaded for these checks.
+Still requires an interactive pass after activation: dictation; native agent launch/fork/restore; common keyboard gestures. The production server has not been stopped or reloaded for these checks.

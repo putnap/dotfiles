@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mod timers keep running while herdr-app's window is hidden (0.1.18). The tree's polls (git, gh,
-# accounts, the economizer, reviews) skip a tick while the window isn't shown and run once it is.
+# accounts, reviews) skip a tick while the window isn't shown and run once it is.
 # Runs the mod in node with "herdr" and the gpui modules stubbed.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -27,11 +27,11 @@ registerHooks({
 const { default: Tree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/main.js");
 const tree = Object.create(Tree.prototype);
 let polls = 0;
-for (const name of ["refreshGit", "refreshEachMinute", "refreshAccounts", "refreshEconomizer", "refreshReviews"]) tree[name] = () => { polls++; };
+for (const name of ["refreshGit", "refreshEachMinute", "refreshAccounts", "refreshReviews"]) tree[name] = () => { polls++; };
 const ticks = [];
 const cx = { timer: { every: (_ms, tick) => ticks.push(tick) } };
 tree.startRefreshing(cx);
-assert.equal(ticks.length, 5, "the tree polls on five timers");
+assert.equal(ticks.length, 4, "the tree polls on four timers");
 
 polls = 0;
 globalThis.shownWindow = { visible: false };
@@ -40,7 +40,7 @@ assert.equal(polls, 0, "a hidden window polls nothing");
 
 globalThis.shownWindow = { visible: true };
 ticks.forEach((tick) => tick(cx));
-assert.equal(polls, 5, "a shown window runs every poll");
+assert.equal(polls, 4, "a shown window runs every poll");
 console.log("PASS herdr-app tree skips polls while the window is hidden");
 TEST
 node "$scratch/test.mjs"
