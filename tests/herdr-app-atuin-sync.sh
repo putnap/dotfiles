@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# herdr-app's tree checks atuin on this Mac and every machine herdr reaches: key, login, capture and
+# sync each fail loudly, a key gone from a machine's memory comes back from this Mac, and a problem
+# is a toast once, not on every round. Runs atuin-sync.js in node with "herdr" stubbed.
+set -euo pipefail
+dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
+scratch=$(mktemp -d /tmp/herdr-app-atuin-sync.XXXXXX)
+trap 'rm -rf "$scratch"' EXIT
+
+cat > "$scratch/herdr.mjs" <<'STUB'
+export const exec = (...args) => globalThis.exec(...args);
+export const hc = async () => ({ code: 0, stdout: JSON.stringify(globalThis.listed), stderr: "" });
+export const machines = () => globalThis.listed.machines.map((m) => ({ name: m.name, layout: "ready" }));
+export const notify = (n) => { globalThis.toasts.push(n); return "id"; };
+STUB
+printf 'export const div = () => ({});\nexport const h_flex = () => ({});\nexport const v_flex = () => ({});\n' > "$scratch/gpui.mjs"
+
+cat > "$scratch/test.mjs" <<TEST
+import { registerHooks } from "node:module";
+import assert from "node:assert/strict";
+const stubs = { herdr: "herdr.mjs", "gpui-kit": "gpui.mjs", "gpui-base": "gpui.mjs" };
+registerHooks({
+  resolve: (specifier, context, next) => stubs[specifier] ? { url: "file://$scratch/" + stubs[specifier], shortCircuit: true } : next(specifier, context),
+});
+const { checkAtuinSync, announce } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/atuin-sync.js");
+
+const now = Date.parse("2030-01-02T12:00:00Z");
+Date.now = () => now;
+const hoursAgo = (h) => new Date(now - h * 3600000).toISOString();
+const probeOut = (r) => [
+  "host=" + r.host, "key_path=" + r.keyPath, r.keyTarget ? "key_target=" + r.keyTarget : "", "key=" + r.key,
+  r.key === "missing" || r.key === "none" ? "" : "key_sum=" + r.sum, r.loggedIn ? "logged_in=1" : "",
+  "transcript_at=" + Math.floor(Date.parse(r.transcript) / 1000),
+  "thread=" + (r.thread ? JSON.stringify({ host: r.host, updated_at: r.thread }) : ""),
+].join("\n");
+
+let mac, box, macThreads, calls;
+globalThis.listed = { machines: [{ name: "devbox", target: "devbox", via: false }] };
+globalThis.exec = async (command, args, options = {}) => {
+  calls.push({ command, args, on: options.on ?? null });
+  const script = args.at(-1), on = options.on ?? null;
+  if (args[0] === "-c" && args[1].startsWith("ssh")) { box.key = "memory"; box.sum = mac.sum; return { code: 0, stdout: "", stderr: "" }; }
+  if (script === "atuin threads list --style ndjson") {
+    return { code: 0, stdout: macThreads.map((t) => JSON.stringify(t)).join("\n"), stderr: "" };
+  }
+  if (script.includes("atuin info")) return { code: 0, stdout: probeOut(on === "devbox" ? box : mac), stderr: "" };
+  return { code: 0, stdout: "", stderr: "" };
+};
+const fresh = () => {
+  mac = { host: "mac", keyPath: "/Users/me/.local/share/atuin/key", key: "file", sum: "right", loggedIn: true, transcript: hoursAgo(0), thread: hoursAgo(0) };
+  box = { host: "box", keyPath: "/home/me/.atuin/data/key", keyTarget: "/run/user/7/atuin/key", key: "memory", sum: "right", loggedIn: true, transcript: hoursAgo(0), thread: hoursAgo(0) };
+  macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(0) }];
+  calls = [];
+  globalThis.toasts = [];
+};
+const texts = async () => (await checkAtuinSync()).map((p) => p.text);
+
+fresh();
+assert.deepEqual(await texts(), [], "all well: no problem");
+
+fresh(); box.key = "file"; box.sum = "random";
+assert.deepEqual(await texts(), ["devbox: its atuin key isn't this account's"]);
+
+fresh(); box.loggedIn = false;
+assert.deepEqual(await texts(), ["devbox: atuin isn't logged in"]);
+
+fresh(); box.thread = hoursAgo(5);
+assert.deepEqual(await texts(), ["devbox: no agent thread captured for 5 hours"], "capture stopped while transcripts move on");
+
+fresh(); box.thread = null;
+assert.deepEqual(await texts(), ["devbox: no agent thread captured yet"]);
+
+fresh(); macThreads = [{ host: "box", updated_at: hoursAgo(80) }]; // and none of this Mac's: it is not checked against itself
+assert.deepEqual(await texts(), ["devbox: its threads haven't reached this Mac for 3 days"], "sync stopped");
+
+fresh(); macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(0.5) }];
+box.thread = hoursAgo(0);
+assert.deepEqual(await texts(), [], "half an hour behind is a sync in flight");
+
+fresh(); mac.thread = hoursAgo(3);
+assert.deepEqual(await texts(), ["this Mac: no agent thread captured for 3 hours"], "this Mac's own capture counts too");
+
+fresh(); box.key = "missing";
+assert.deepEqual(await texts(), [], "a key gone after a reboot comes back");
+const restore = calls.find((c) => c.args[0] === "-c");
+assert.deepEqual(restore.args.slice(2), ["sh", "devbox", "/run/user/7/atuin/key", mac.keyPath], "written where the symlink points, from this Mac's key file");
+assert.ok(calls.some((c) => c.on === "devbox" && c.args.at(-1).includes("threads import")), "the gap is imported afterwards");
+
+fresh(); box.key = "missing"; globalThis.listed = { machines: [{ name: "devbox", target: "fly ssh", via: true }] };
+assert.deepEqual(await texts(), ["devbox: its key is gone from memory and couldn't be put back"], "no ssh, no restore: said");
+globalThis.listed = { machines: [{ name: "devbox", target: "devbox", via: false }] };
+
+fresh(); globalThis.exec = async () => { throw new Error("unreachable"); };
+assert.deepEqual(await texts(), ["this Mac: atuin doesn't answer (atuin info)"]);
+
+const p = (key, text) => ({ key, text });
+globalThis.toasts = [];
+announce([], [p("devbox:sync", "devbox: … for 2 hours")]);
+announce([p("devbox:sync", "devbox: … for 2 hours")], [p("devbox:sync", "devbox: … for 3 hours")]);
+assert.equal(globalThis.toasts.length, 1, "the same problem, an hour older, is no new toast");
+announce([p("devbox:sync", "x")], []);
+assert.deepEqual(globalThis.toasts.map((t) => t.level), ["error", "success"], "its end is said too");
+console.log("ok");
+TEST
+node "$scratch/test.mjs"

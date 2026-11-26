@@ -12,6 +12,7 @@ import { askCacheExpiries } from "./cache.js";
 import { askDone, doneShelf } from "./done.js";
 import { askPorts } from "./ports.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
+import { checkAtuinSync, announce, atuinSyncShelf } from "./atuin-sync.js";
 
 const EXPANDED_WIDTH = 280;
 // The 20px icons with 11px either side.
@@ -37,6 +38,7 @@ export default class Tree extends View {
     this.accounts = [];
     this.accountsOpen = false;
     this.reviews = null; // not asked yet
+    this.atuinProblems = [];
     cx.spawn(async (cx) => this.receiveCommands(cx));
     if (checking()) return; // a check loads the mod once; git, gh and lsof would run for real
     this.startRefreshing(cx);
@@ -50,6 +52,9 @@ export default class Tree extends View {
     cx.timer.every(30000, (cx) => windowShown() && this.refreshAccounts(cx));
     this.refreshReviews(cx);
     cx.timer.every(180000, (cx) => windowShown() && this.refreshReviews(cx));
+    // Also while hidden: it puts a rebooted machine's atuin key back, and the shelf waits for you.
+    this.refreshAtuinSync(cx);
+    cx.timer.every(300000, (cx) => this.refreshAtuinSync(cx));
   }
 
   render(cx) {
@@ -94,6 +99,15 @@ export default class Tree extends View {
       const events = this.reviews ? reviewEvents(this.reviews, reviews) : [];
       for (const event of events) notify({ ...event, action: { name: "tree.reviews" } });
       this.reviews = reviews;
+      cx.notify();
+    });
+  }
+
+  refreshAtuinSync(cx) {
+    cx.spawn(async (cx) => {
+      const problems = await checkAtuinSync();
+      announce(this.atuinProblems, problems);
+      this.atuinProblems = problems;
       cx.notify();
     });
   }
@@ -162,6 +176,7 @@ function expandedView(tree, view) {
     .child(v_flex().id("tree-rows").flex_1().min_h(0).pb(6).gap(1).overflow_y_scrollbar()
       .children(tree.rows.map((row) => ROW_VIEWS[row.kind](t, row, view))))
     .when(tree.inbox.length > 0, (el) => el.child(inbox(t, tree.inbox, view)))
+    .when(view.atuinProblems.length > 0, (el) => el.child(atuinSyncShelf(t, view.atuinProblems)))
     .when(view.reviews && hasReviews(view.reviews), (el) => el.child(reviewsShelf(t, view.reviews)))
     .when(view.done.length > 0, (el) => el.child(doneShelf(t, view.done, view.doneOpen, (_e, cx) => { view.doneOpen = !view.doneOpen; cx.notify(); }, ICONS)))
     .when(view.accounts.length > 0, (el) => el.child(accountsShelf(t, view.accounts, view.accountsOpen, (_e, cx) => { view.accountsOpen = !view.accountsOpen; view.refreshAccounts(cx); cx.notify(); })));
