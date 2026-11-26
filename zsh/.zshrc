@@ -152,6 +152,8 @@ export PATH="$PATH:$HOME/.local/bin:$GOPATH/bin"
 if [[ $OSTYPE != darwin* ]]; then
   export LG_CONFIG_FILE="$HOME/dotfiles/lazygit/Library/Application Support/lazygit/config.yml"
   export PROMPT_SHOWS_HOST=1
+  # GNU ls shows a name with spaces in quotes ('a b.pdf'); the Mac's ls shows it as it is.
+  export QUOTING_STYLE=literal
 fi
 
 # macOS only: its apps and the paths its installers use
