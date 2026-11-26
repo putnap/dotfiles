@@ -727,7 +727,8 @@ set_aside_existing_files() {
   for package in "$@"; do
     while IFS= read -r file; do
       target="$HOME/${file#"$package/"}"
-      if [[ -f "$target" && ! -L "$target" ]]; then
+      # A folder Stow already linked shows the repo's own files at $target: those stay.
+      if [[ -f "$target" && ! -L "$target" && "$(realpath "$target")" != "$(realpath "$DOTFILES")"/* ]]; then
         mv "$target" "$target.before-dotfiles"
         note "Moved aside: $target.before-dotfiles"
       fi
