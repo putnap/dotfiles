@@ -9,7 +9,7 @@ import { exec, hc, machines, notify } from "herdr";
 // Capture and sync each get this long before falling behind counts as broken.
 const BEHIND_MS = 60 * 60 * 1000;
 
-const PROBE = String.raw`
+export const PROBE = String.raw`
 info=$(atuin info 2>/dev/null)
 key=$(printf '%s\n' "$info" | sed -n 's/^key path: //p')
 host=$(printf '%s\n' "$info" | sed -n 's/^host id: //p')
@@ -21,8 +21,9 @@ if [ -e "$key" ]; then echo "key_sum=$({ sha256sum || shasum -a 256; } < "$key" 
 if atuin status >/dev/null 2>&1; then echo "logged_in=1"; fi
 newest=$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)
 if [ -n "$newest" ]; then echo "transcript_at=$(tail -n 500 "$newest" | grep -o '"timestamp":"[^"]*"' | tail -1 | cut -d '"' -f 4)"; fi
-# Its own newest thread: a logged-in machine also holds every other machine's.
-echo "thread=$(atuin threads list --style ndjson 2>/dev/null | grep -m 1 "\"host\":\"$host\"")"
+# Its own newest thread: a logged-in machine also holds every other machine's. printf, as dash's
+# echo turns the JSON's \n into line breaks.
+printf 'thread=%s\n' "$(atuin threads list --style ndjson 2>/dev/null | grep -m 1 "\"host\":\"$host\"")"
 `;
 
 // Writes this Mac's key file where the machine's key symlink points, over the machine's ssh.

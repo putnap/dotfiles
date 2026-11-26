@@ -22,7 +22,7 @@ const stubs = { herdr: "herdr.mjs", "gpui-kit": "gpui.mjs", "gpui-base": "gpui.m
 registerHooks({
   resolve: (specifier, context, next) => stubs[specifier] ? { url: "file://$scratch/" + stubs[specifier], shortCircuit: true } : next(specifier, context),
 });
-const { checkAtuinSync, announce } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/atuin-sync.js");
+const { checkAtuinSync, announce, PROBE, parseProbe } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/atuin-sync.js");
 
 const now = Date.parse("2030-01-02T12:00:00Z");
 Date.now = () => now;
@@ -103,6 +103,20 @@ announce([p("devbox:sync", "devbox: … for 2 hours")], [p("devbox:sync", "devbo
 assert.equal(globalThis.toasts.length, 1, "the same problem, an hour older, is no new toast");
 announce([p("devbox:sync", "x")], []);
 assert.deepEqual(globalThis.toasts.map((t) => t.level), ["error", "success"], "its end is said too");
+// The probe itself under dash, a Linux box's sh: a title's \\n stays inside the thread's JSON.
+const { execFileSync } = await import("node:child_process");
+const probed = parseProbe(execFileSync("/bin/dash", ["-c", PROBE], { encoding: "utf8", env: { PATH: "$scratch/bin:/usr/bin:/bin", HOME: "$scratch" } }));
+assert.equal(probed.threadAt, Date.parse("2030-01-02T11:00:00Z"), "a thread whose title has a line break is read whole");
 console.log("ok");
 TEST
+mkdir -p "$scratch/bin"
+cat > "$scratch/bin/atuin" <<'STUB'
+#!/bin/sh
+case "$1" in
+  info) printf 'key path: /nowhere/key\nhost id: box\n' ;;
+  threads) printf '%s\n' '{"host":"box","updated_at":"2030-01-02T11:00:00Z","title":"line one\nline two"}' ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$scratch/bin/atuin"
 node "$scratch/test.mjs"
