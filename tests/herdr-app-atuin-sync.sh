@@ -30,7 +30,7 @@ const hoursAgo = (h) => new Date(now - h * 3600000).toISOString();
 const probeOut = (r) => [
   "host=" + r.host, "key_path=" + r.keyPath, r.keyTarget ? "key_target=" + r.keyTarget : "", "key=" + r.key,
   r.key === "missing" || r.key === "none" ? "" : "key_sum=" + r.sum, r.loggedIn ? "logged_in=1" : "",
-  "transcript_at=" + Math.floor(Date.parse(r.transcript) / 1000),
+  "transcript_at=" + r.transcript,
   "thread=" + (r.thread ? JSON.stringify({ host: r.host, updated_at: r.thread }) : ""),
 ].join("\n");
 
@@ -76,6 +76,9 @@ assert.deepEqual(await texts(), ["devbox: its threads haven't reached this Mac f
 fresh(); macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(0.5) }];
 box.thread = hoursAgo(0);
 assert.deepEqual(await texts(), [], "half an hour behind is a sync in flight");
+
+fresh(); macThreads = [{ host: "box", updated_at: hoursAgo(1.5) }]; box.thread = hoursAgo(0.2);
+assert.deepEqual(await texts(), ["devbox: its threads haven't reached this Mac for 1 hour"]);
 
 fresh(); mac.thread = hoursAgo(3);
 assert.deepEqual(await texts(), ["this Mac: no agent thread captured for 3 hours"], "this Mac's own capture counts too");

@@ -19,7 +19,7 @@ if [ -L "$key" ] && [ ! -e "$key" ]; then echo "key=missing"; elif [ -L "$key" ]
 if [ -e "$key" ]; then echo "key_sum=$({ sha256sum || shasum -a 256; } < "$key" 2>/dev/null | cut -c1-64)"; fi
 if atuin status >/dev/null 2>&1; then echo "logged_in=1"; fi
 newest=$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)
-if [ -n "$newest" ]; then echo "transcript_at=$(stat -c %Y "$newest" 2>/dev/null || stat -f %m "$newest")"; fi
+if [ -n "$newest" ]; then echo "transcript_at=$(tail -n 500 "$newest" | grep -o '"timestamp":"[^"]*"' | tail -1 | cut -d '"' -f 4)"; fi
 echo "thread=$(atuin threads list --style ndjson 2>/dev/null | head -1)"
 `;
 
@@ -117,7 +117,7 @@ export function parseProbe(stdout) {
     key: fields.key,
     keySum: fields.key_sum || null,
     loggedIn: fields.logged_in === "1",
-    transcriptAt: fields.transcript_at ? Number(fields.transcript_at) * 1000 : null,
+    transcriptAt: fields.transcript_at ? Date.parse(fields.transcript_at) : null,
     threadAt: thread ? Date.parse(thread.updated_at) : null,
   };
 }
@@ -146,5 +146,6 @@ function problem(name, kind, text) {
 
 function age(at, now) {
   const hours = Math.floor((now - at) / 3600000);
-  return hours >= 48 ? `${Math.floor(hours / 24)} days` : `${hours} hours`;
+  if (hours >= 48) return `${Math.floor(hours / 24)} days`;
+  return hours === 1 ? "1 hour" : `${hours} hours`;
 }
