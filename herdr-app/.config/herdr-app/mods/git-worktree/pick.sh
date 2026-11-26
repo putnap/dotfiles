@@ -3,8 +3,9 @@
 # new-worktree.sh, on every machine that has the repository (found by its origin): the focused
 # space's first, another machine's rows ending in its name. A worktree opens (the space on it,
 # else a new one); a branch gets a new worktree in a new space on its row's machine; a name no
-# branch has, on the focused space's. Runs on this computer, in the popup the keys mod opens,
-# which hands it the focused space's machine ("" for this computer) and folder.
+# branch has, on the machine picked next (the focused space's first). Runs on this computer, in
+# the popup the keys mod opens, which hands it the focused space's machine ("" for this computer)
+# and folder.
 set -euo pipefail
 
 # This computer among machine names: an empty field would be lost in a tab-separated row.
@@ -70,8 +71,8 @@ other_machines() {
 }
 
 # Prints "kind<TAB>value<TAB>machine<TAB>repo" (a worktree's path, a branch's name); fails when
-# nothing was chosen. fzf's 1 is only no match, so the typed text names a new branch on the
-# focused space's machine; esc (130) chooses nothing.
+# nothing was chosen. fzf's 1 is only no match, so the typed text names a new branch, on the
+# machine picked next; esc (130) chooses nothing.
 pick() {
   local picked query line
   picked=$(rows | fzf --print-query --exact --no-multi --height=100% \
@@ -85,10 +86,26 @@ pick() {
   if [ -n "$line" ]; then
     cut -f1-4 <<<"$line"
   elif [ -n "$query" ]; then
-    printf 'branch\t%s\t%s\t%s\n' "$query" "$focused_machine" "$repo"
+    place=$(pick_place "$query") || return 1
+    printf 'branch\t%s\t%s\n' "$query" "$place"
   else
     return 1
   fi
+}
+
+# Prints "machine<TAB>repo" for a new branch: asked when more than one machine has the repository,
+# the focused space's first, so enter alone keeps it.
+pick_place() {
+  if [ "$(wc -l <<<"$places")" -eq 1 ]; then printf '%s\n' "$places"; return; fi
+  while IFS=$'\t' read -r machine place_repo; do
+    printf '%s\t%s\t%s  %s\n' "$machine" "$place_repo" "$(machine_name "$machine")" "$place_repo"
+  done <<<"$places" |
+    fzf --exact --no-multi --height=100% --delimiter='\t' --with-nth=3 --prompt="$1 on> " |
+    cut -f1-2
+}
+
+machine_name() {
+  if [ "$1" = "$HERE" ]; then printf 'this computer'; else printf '%s' "$1"; fi
 }
 
 # fzf's preview of a row: the last commits of the worktree, or of the branch in its repository.

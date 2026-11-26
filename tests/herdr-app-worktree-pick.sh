@@ -5,7 +5,7 @@
 # branch and a new name each get a worktree beside the repo and a space running paseo.json's
 # setup. Another machine with the same repository (found by its origin under its home) adds
 # its worktrees and branches, ending in its name: picking one opens or makes the worktree
-# there, and focused on that machine, a new name makes its branch there.
+# there. A new name asks which machine has its branch, the focused space's first.
 # fzf, herdr-app and hc are stubs that answer from files and log what they were asked; the other
 # machine, "lab", is hc exec run here with $scratch/lab-home as its home.
 set -euo pipefail
@@ -20,9 +20,15 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 make_stubs() {
   mkdir -p "$scratch/bin"
   # fzf: keeps the rows it was given; answers the query, and the row whose value is $PICK on
-  # $PICK_MACHINE (this computer when unset).
+  # $PICK_MACHINE (this computer when unset). Asked for a new branch's machine (no query), it
+  # answers $NEW_ON's row, else the first: enter alone.
   cat > "$scratch/bin/fzf" <<'STUB'
 #!/usr/bin/env bash
+if [[ " $* " != *" --print-query "* ]]; then
+  cat > "$SCRATCH/places"
+  if [ -n "${NEW_ON:-}" ]; then awk -F'\t' -v m="$NEW_ON" '$1 == m' "$SCRATCH/places"; else head -1 "$SCRATCH/places"; fi
+  exit
+fi
 cat > "$SCRATCH/rows"
 printf '%s\n' "${QUERY:-}"
 row=$(awk -F'\t' -v v="${PICK:-}" -v m="${PICK_MACHINE:--}" 'v != "" && $2 == v && $3 == m' "$SCRATCH/rows")
@@ -136,6 +142,10 @@ run_pick fix/brand-new ""
 expect_branch_at fix/brand-new "$scratch/app-brand-new"
 expect_do "do space.new $(new_space_args "$scratch/app-brand-new")"
 
+NEW_ON=lab run_pick fix/made-for-lab ""
+expect_branch_at fix/made-for-lab "$scratch/lab-home/code/app-made-for-lab"
+expect_do "do space.new $(jq -nc --arg folder "$scratch/lab-home/code/app-made-for-lab" '{folder: $folder, machine: "lab"}')"
+
 PICK_MACHINE=lab run_pick "" "$lab"
 expect_do "do space.new --folder $lab --machine lab"
 
@@ -152,6 +162,7 @@ expect_do "do space.select --id lab/sp2"
 run_pick_on_lab fix/made-on-lab ""
 expect_branch_at fix/made-on-lab "$scratch/lab-home/code/app-made-on-lab"
 expect_do "do space.new $(jq -nc --arg folder "$scratch/lab-home/code/app-made-on-lab" '{folder: $folder, machine: "lab"}')"
+[ "$(cut -f1 "$scratch/places" | tr '\n' ' ')" = "lab - " ] || fail "a new name's machines, the focused one first, were: $(cut -f1 "$scratch/places")"
 grep -qF "  · this computer" "$scratch/rows" || fail "focused on the lab, this computer's rows don't say so"
 if grep -F "$lab" "$scratch/rows" | grep -qF "· lab"; then fail "focused on the lab, its own rows still end in its name"; fi
 
