@@ -9,7 +9,7 @@ foreground = "magenta"
 background = "transparent"
 
 [transient_prompt]
-template = "{{ if or .Env.SSH_CONNECTION .Env.PROMPT_SHOWS_HOST }}<yellow>{{ .HostName }}</> {{ end }}❯ "
+template = '{{ if or .Env.SSH_CONNECTION .Env.PROMPT_SHOWS_HOST }}<yellow>{{ index (splitList "." .HostName) 0 }}</> {{ end }}❯ '
 background = "transparent"
 foreground_templates = [
   "{{if gt .Code 0}}red{{end}}",
@@ -25,7 +25,7 @@ newline = true
 [[blocks.segments]]
 type = "session"
 style = "plain"
-template = "{{ if or .SSHSession .Env.PROMPT_SHOWS_HOST }}{{ .HostName }} {{ end }}"
+template = '{{ if or .SSHSession .Env.PROMPT_SHOWS_HOST }}{{ index (splitList "." .HostName) 0 }} {{ end }}'
 foreground = "yellow"
 background = "transparent"
 
