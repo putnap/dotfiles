@@ -175,6 +175,15 @@ function y() {
 }
 
 # The clipboard from any machine: pbcopy on macOS, else OSC 52, which the terminal (Ghostty, herdr) takes over ssh too.
+# put <box>[:folder] <file or folder>...: copies to the box, into its home unless a folder is given.
+# Run again and only what changed goes; a trailing / is dropped, so a folder always arrives as itself.
+function put() {
+  local to=$1
+  shift
+  [[ $to == *:* ]] || to="$to:"
+  rsync -az --progress "${@%/}" "$to"
+}
+
 function clip() {
   if [[ $OSTYPE == darwin* ]]; then
     pbcopy
