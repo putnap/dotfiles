@@ -1,0 +1,2 @@
+# hc starts a plain `bash` on Linux, which reads no login profile: no zsh, no mise tools. A login zsh reads both.
+shell = ["zsh", "-l"]
