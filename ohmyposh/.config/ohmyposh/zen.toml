@@ -21,7 +21,7 @@ type = "prompt"
 alignment = "left"
 newline = true
 
-# Another Mac's pane: over ssh, or a lab whose panes show in the main Mac's herdr-app (PROMPT_SHOWS_HOST, nix flake).
+# Another machine's pane: over ssh, or PROMPT_SHOWS_HOST (the lab, from the nix flake; a Linux box, from .zshrc).
 [[blocks.segments]]
 type = "session"
 style = "plain"

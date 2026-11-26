@@ -148,8 +148,10 @@ export GOPATH=$HOME/go
 export PATH="$PATH:$HOME/.local/bin:$GOPATH/bin"
 
 # lazygit reads ~/Library/Application Support/lazygit on macOS (Stow links it there); elsewhere the same file.
+# A Linux box is never this Mac, so its prompt names it, also in herdr panes, which are no ssh session.
 if [[ $OSTYPE != darwin* ]]; then
   export LG_CONFIG_FILE="$HOME/dotfiles/lazygit/Library/Application Support/lazygit/config.yml"
+  export PROMPT_SHOWS_HOST=1
 fi
 
 # macOS only: its apps and the paths its installers use
