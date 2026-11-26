@@ -14,7 +14,8 @@ export function buildTree(git, closedFolders) {
   const allSpaces = spaces();
   const spaceOfTab = Object.fromEntries(allSpaces.flatMap((s) => s.tabs.map((t) => [t.id, s])));
   const allPanes = panes().filter((p) => p.terminal && spaceOfTab[p.tab]);
-  const agentOfPane = Object.fromEntries(agents().map((a) => [a.pane, a]));
+  const allAgents = agentsByGivenName(allSpaces);
+  const agentOfPane = Object.fromEntries(allAgents.map((a) => [a.pane, a]));
   const checkoutOf = (p) => git.checkout(spaceOfTab[p.tab].machine, p.cwd);
 
   const trees = allSpaces.map((shown) => {
@@ -36,7 +37,7 @@ export function buildTree(git, closedFolders) {
   return {
     rows: machineSections(folders).flatMap((section) => sectionRows(section, closedFolders, context)),
     folderOf: Object.fromEntries(folders.flatMap((f) => [f.owner, ...f.worktrees].map((tree) => [tree.space.id, f.owner.space]))),
-    inbox: inboxRows(here, nameOf),
+    inbox: inboxRows(allAgents, here, nameOf),
     paths: [...allPanes.map((p) => ({ machine: spaceOfTab[p.tab].machine, folder: p.cwd })), ...allSpaces.map((s) => ({ machine: s.machine, folder: s.folder }))].filter((f) => f.folder),
     tops: trees.flatMap((t) => [t.checkout, ...t.groups.map((g) => g.checkout)].filter(Boolean).map((c) => ({ machine: t.space.machine, top: c.top }))),
   };
@@ -212,12 +213,19 @@ function worktreeName(tree) {
 
 const URGENCY = ["blocked", "working", "done"];
 
+// An agent goes by the name a person gave its pane or tab; else by its terminal's title, which an
+// agent without its own titles (Claude Code on the devbox) leaves at "Claude Code".
+function agentsByGivenName(allSpaces) {
+  const tabNames = Object.fromEntries(allSpaces.flatMap((s) => s.tabs.filter((t) => t.named).map((t) => [t.id, t.name])));
+  return agents().map((agent) => ({ ...agent, title: agent.pane_name || tabNames[agent.tab] || agent.title }));
+}
+
 function mostUrgent(list) {
   return URGENCY.find((status) => list.some((a) => a.status === status)) ?? null;
 }
 
-function inboxRows(here, nameOf) {
-  const waiting = agents().filter((a) => a.pinned || a.status === "blocked" || a.status === "done");
+function inboxRows(allAgents, here, nameOf) {
+  const waiting = allAgents.filter((a) => a.pinned || a.status === "blocked" || a.status === "done");
   waiting.sort((a, b) => (b.pinned - a.pinned) || (b.seq - a.seq));
   return waiting.map((agent) => ({ kind: "inbox", key: `inbox:${agent.address}`, stop: true, agent, spaceName: nameOf[agent.space] ?? agent.space_name, machine: machineOfSpace(agent.space), here: agent.pane === here?.pane, target: { terminal: agent.address } }));
 }

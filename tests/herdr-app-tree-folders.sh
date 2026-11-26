@@ -6,7 +6,8 @@
 # A worktree space's own row lands on its shell, not on whichever of its panes was last focused.
 # A space on another machine is a folder of its own under a row naming that machine, even at the
 # same path as a local repository, and its agent in the inbox says which machine it is on. A
-# machine with no space yet still has its row, which is where one is opened from.
+# machine with no space yet still has its row, which is where one is opened from. An agent goes by
+# the name a person gave its pane or tab, else by its terminal's title.
 # Runs the model in node with the "herdr" module stubbed by the spaces and panes below.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -34,7 +35,8 @@ globalThis.herdrState = {
   machines: [{ name: null, layout: "ready" }, { name: "lab", layout: "ready" }, { name: "spare", layout: "ready" }],
   // lab: the same path on another machine, with an agent that needs you.
   // main: a shell in js and an agent in the refactor worktree; goLive: made in js-go-live, its shell now in js; wt: a worktree's agent.
-  spaces: [space("main", js, "t-main"), space("goLive", goLive, "t-go"), space("wt", unmakaronin, "t-wt"), space("review", review, "t-rv"), space("lab", js, "t-lab", "lab")],
+  // The lab's tab and the review agent's pane were named by hand.
+  spaces: [space("main", js, "t-main"), space("goLive", goLive, "t-go"), space("wt", unmakaronin, "t-wt"), space("review", review, "t-rv"), { ...space("lab", js, "t-lab", "lab"), tabs: [{ id: "t-lab", name: "JIT", named: true }] }],
   panes: [
     { pane: "p0", tab: "t-main", terminal: "t0", cwd: js },
     { pane: "p1", tab: "t-main", terminal: "t1", cwd: refactor },
@@ -45,10 +47,10 @@ globalThis.herdrState = {
     { pane: "p6", tab: "t-lab", terminal: "lab/t6", cwd: js },
   ],
   agents: [
-    { address: "t1", pane: "p1", space: "main", status: "working", seq: 1 },
+    { address: "t1", pane: "p1", space: "main", status: "working", seq: 1, title: "refactor sends" },
     { address: "t3", pane: "p3", space: "wt", status: "working", seq: 2 },
-    { address: "t5", pane: "p5", space: "review", status: "working", seq: 3 },
-    { address: "lab/t6", pane: "p6", space: "lab", status: "blocked", seq: 4 },
+    { address: "t5", pane: "p5", tab: "t-rv", space: "review", status: "working", seq: 3, title: "Claude Code", pane_name: "api" },
+    { address: "lab/t6", pane: "p6", tab: "t-lab", space: "lab", status: "blocked", seq: 4, title: "Claude Code" },
   ],
 };
 const checkouts = {
@@ -75,6 +77,11 @@ if (reviewTarget.pane !== "p4") {
 const inbox = tree.inbox.map((r) => [r.agent.address, r.machine]);
 if (JSON.stringify(inbox) !== JSON.stringify([["lab/t6", "lab"]])) {
   console.error("FAIL: the inbox was", inbox, "wanted the lab's agent with its machine");
+  process.exit(1);
+}
+const titles = Object.fromEntries([...tree.rows, ...tree.inbox].filter((r) => r.agent).map((r) => [r.agent.address, r.agent.title]));
+if (titles.t1 !== "refactor sends" || titles.t5 !== "api" || titles["lab/t6"] !== "JIT") {
+  console.error("FAIL: agent titles were", titles, "wanted a pane or tab named by hand over the terminal's title");
   process.exit(1);
 }
 // shift+up/down walk the tree's rows as drawn and wrap at both ends; the inbox, whose agents are
