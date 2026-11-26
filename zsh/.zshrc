@@ -180,7 +180,8 @@ function y() {
 function put() {
   local to=$1
   shift
-  [[ $to == *:* ]] || to="$to:"
+  # A trailing / on the folder: else one file sent to a folder not there yet takes the folder's name.
+  if [[ $to != *:* ]]; then to="$to:"; elif [[ $to != *[:/] ]]; then to="$to/"; fi
   rsync -az --progress "${@%/}" "$to"
 }
 
