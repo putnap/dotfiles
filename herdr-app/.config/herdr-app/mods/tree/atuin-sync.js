@@ -147,7 +147,7 @@ async function threadTimesByHost() {
 }
 
 // Machines over plain ssh carry the ssh destination a key can be restored over; others carry none.
-async function remoteMachines() {
+export async function remoteMachines() {
   const listed = JSON.parse((await hc(["machine", "ls", "--json"])).stdout).machines;
   const names = new Set(machines().map((m) => m.name).filter(Boolean));
   return listed.filter((m) => names.has(m.name)).map((m) => ({ name: m.name, ssh: m.via ? null : m.target }));

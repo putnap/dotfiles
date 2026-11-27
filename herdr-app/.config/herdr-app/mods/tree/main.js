@@ -13,6 +13,7 @@ import { askDone, doneShelf } from "./done.js";
 import { askPorts } from "./ports.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
 import { checkAtuinSync, announce, atuinSyncShelf } from "./atuin-sync.js";
+import { pullArtifacts } from "./artifacts.js";
 
 const EXPANDED_WIDTH = 280;
 // The 20px icons with 11px either side.
@@ -79,7 +80,7 @@ export default class Tree extends View {
   refreshEachMinute(cx) {
     cx.spawn(async (cx) => {
       const tops = buildTree(this.git, this.closedFolders).tops.filter((c) => !c.machine).map((c) => c.top);
-      [this.cacheExpiries, this.done, this.ports] = await Promise.all([askCacheExpiries(agents()), askDone(), askPorts(tops)]);
+      [this.cacheExpiries, this.done, this.ports] = await Promise.all([askCacheExpiries(agents()), askDone(), askPorts(tops), pullArtifacts()]);
       cx.notify();
     });
   }
