@@ -25,7 +25,8 @@ registerHooks({
 const { checkAtuinSync, announce, PROBE, parseProbe } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/atuin-sync.js");
 
 const now = Date.parse("2030-01-02T12:00:00Z");
-Date.now = () => now;
+let clock = now;
+Date.now = () => clock;
 const hoursAgo = (h) => new Date(now - h * 3600000).toISOString();
 const probeOut = (r) => [
   "host=" + r.host, "key_path=" + r.keyPath, r.keyTarget ? "key_target=" + r.keyTarget : "", "key=" + r.key,
@@ -34,7 +35,7 @@ const probeOut = (r) => [
   "thread=" + (r.thread ? JSON.stringify({ host: r.host, updated_at: r.thread }) : ""),
 ].join("\n");
 
-let mac, box, macThreads, calls;
+let mac, box, macThreads, calls, seen;
 globalThis.listed = { machines: [{ name: "devbox", target: "devbox", via: false }] };
 globalThis.exec = async (command, args, options = {}) => {
   calls.push({ command, args, on: options.on ?? null });
@@ -52,11 +53,18 @@ const fresh = () => {
   macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(0) }];
   calls = [];
   globalThis.toasts = [];
+  seen = new Map();
+  clock = now;
 };
-const texts = async () => (await checkAtuinSync()).map((p) => p.text);
+const texts = async () => (await checkAtuinSync(seen)).map((p) => p.text);
+// Two rounds an hour apart: before is the scene then, after is now; returns now's problems.
+const anHourApart = async (before, after) => {
+  clock = now - 3600000; before(); await texts();
+  clock = now; after(); return texts();
+};
 
 fresh();
-assert.deepEqual(await texts(), [], "all well: no problem");
+assert.deepEqual(await anHourApart(() => {}, () => {}), [], "all well: no problem");
 
 fresh(); box.key = "file"; box.sum = "random";
 assert.deepEqual(await texts(), ["devbox: its atuin key isn't this account's"]);
@@ -64,24 +72,29 @@ assert.deepEqual(await texts(), ["devbox: its atuin key isn't this account's"]);
 fresh(); box.loggedIn = false;
 assert.deepEqual(await texts(), ["devbox: atuin isn't logged in"]);
 
-fresh(); box.thread = hoursAgo(5);
-assert.deepEqual(await texts(), ["devbox: no agent thread captured for 5 hours"], "capture stopped while transcripts move on");
+fresh();
+assert.deepEqual(await anHourApart(() => { box.transcript = hoursAgo(1); box.thread = hoursAgo(5); }, () => { box.transcript = hoursAgo(0); }),
+  ["devbox: its agents' messages from 1 hour ago aren't captured"], "capture stopped while transcripts move on");
 
-fresh(); box.thread = null;
-assert.deepEqual(await texts(), ["devbox: no agent thread captured yet"]);
+fresh();
+assert.deepEqual(await anHourApart(() => { box.transcript = hoursAgo(1); box.thread = hoursAgo(1.05); }, () => { box.thread = hoursAgo(0.05); }), [],
+  "a capture a few minutes behind a working agent is in flight");
 
-fresh(); macThreads = [{ host: "box", updated_at: hoursAgo(80) }]; // and none of this Mac's: it is not checked against itself
-assert.deepEqual(await texts(), ["devbox: its threads haven't reached this Mac for 3 days"], "sync stopped");
+fresh(); // The box sat idle overnight; an agent there started again this morning.
+box.thread = hoursAgo(0); macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(8) }];
+assert.deepEqual(await texts(), [], "a box back from a quiet night is a sync in flight");
 
-fresh(); macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(0.5) }];
-box.thread = hoursAgo(0);
-assert.deepEqual(await texts(), [], "half an hour behind is a sync in flight");
+fresh();
+assert.deepEqual(await anHourApart(() => { box.thread = hoursAgo(1); macThreads = [{ host: "box", updated_at: hoursAgo(72) }]; }, () => { box.thread = hoursAgo(0); }),
+  ["devbox: its threads from 1 hour ago haven't reached this Mac"], "sync stopped");
 
-fresh(); macThreads = [{ host: "box", updated_at: hoursAgo(1.5) }]; box.thread = hoursAgo(0.2);
-assert.deepEqual(await texts(), ["devbox: its threads haven't reached this Mac for 1 hour"]);
+fresh(); // An agent writing all along, this Mac half an hour behind it.
+assert.deepEqual(await anHourApart(() => { box.thread = hoursAgo(1); macThreads = [{ host: "box", updated_at: hoursAgo(1.5) }]; },
+  () => { box.thread = hoursAgo(0); macThreads = [{ host: "box", updated_at: hoursAgo(0.5) }]; }), [], "half an hour behind is a sync in flight");
 
-fresh(); mac.thread = hoursAgo(3);
-assert.deepEqual(await texts(), ["this Mac: no agent thread captured for 3 hours"], "this Mac's own capture counts too");
+fresh();
+assert.deepEqual(await anHourApart(() => { mac.transcript = hoursAgo(1); mac.thread = hoursAgo(3); }, () => { mac.transcript = hoursAgo(0); }),
+  ["this Mac: its agents' messages from 1 hour ago aren't captured"], "this Mac's own capture counts too");
 
 fresh(); box.key = "missing";
 assert.deepEqual(await texts(), [], "a key gone after a reboot comes back");

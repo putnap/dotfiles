@@ -6,7 +6,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, hc, machines, notify } from "herdr";
 
-// Capture and sync each get this long before falling behind counts as broken.
+// What a machine had this long ago must be captured, and on this Mac, by now.
 const BEHIND_MS = 60 * 60 * 1000;
 
 export const PROBE = String.raw`
@@ -32,22 +32,22 @@ const RESTORE = String.raw`ssh -o BatchMode=yes "$1" "umask 077; mkdir -p \"\$(d
 const BACKFILL = "atuin daemon restart >/dev/null 2>&1; atuin threads import >/dev/null 2>&1; atuin sync >/dev/null 2>&1";
 
 /** One round: restores missing keys, then returns each problem: a key that stays the same while it
- *  lasts, and its line ("devbox: …"). */
-export async function checkAtuinSync() {
+ *  lasts, and its line ("devbox: …"). `seen` keeps what earlier rounds saw; the caller holds it. */
+export async function checkAtuinSync(seen) {
   try {
-    return await checkEveryMachine();
+    return await checkEveryMachine(seen);
   } catch (error) {
     return [problem("this Mac", "check", `the sync check itself failed: ${error?.message ?? error}`)];
   }
 }
 
-async function checkEveryMachine() {
+async function checkEveryMachine(seen) {
   const here = await probe(null);
   if (!here.host) return [problem("this Mac", "atuin", "atuin doesn't answer (atuin info)")];
   const reached = await threadTimesByHost();
   const remotes = await remoteMachines();
-  const problems = problemsOf("this Mac", here, here, reached);
-  for (const machine of remotes) problems.push(...await checkMachine(machine, here, reached));
+  const problems = problemsOf("this Mac", here, here, reached, seen);
+  for (const machine of remotes) problems.push(...await checkMachine(machine, here, reached, seen));
   return problems;
 }
 
@@ -65,7 +65,7 @@ export function atuinSyncShelf(t, problems) {
 }
 
 /** What a machine's threads need, in the order a person fixes them. */
-export function problemsOf(name, report, here, reached, now = Date.now()) {
+export function problemsOf(name, report, here, reached, seen, now = Date.now()) {
   if (!report.host) return [problem(name, "atuin", "atuin doesn't answer (atuin info)")];
   if (report.key === "missing") return [problem(name, "key", "its key is gone from memory and couldn't be put back")];
   if (report.key === "none") return [problem(name, "key", "atuin has no key")];
@@ -73,24 +73,34 @@ export function problemsOf(name, report, here, reached, now = Date.now()) {
   if (!report.loggedIn) return [problem(name, "login", "atuin isn't logged in")];
   const problems = [];
   const threadAt = report.threadAt ?? 0;
-  if (report.transcriptAt && report.transcriptAt - threadAt > BEHIND_MS) {
-    problems.push(problem(name, "capture", threadAt ? `no agent thread captured for ${age(threadAt, now)}` : "no agent thread captured yet"));
+  const messageDue = hadAnHourAgo(seen, `${name}:capture`, report.transcriptAt ?? 0, now);
+  if (threadAt < messageDue) {
+    problems.push(problem(name, "capture", `its agents' messages from ${age(messageDue, now)} ago aren't captured`));
   }
-  const arrivedAt = reached.get(report.host) ?? 0;
-  if (report.host !== here.host && threadAt - arrivedAt > BEHIND_MS) {
-    problems.push(problem(name, "sync", arrivedAt ? `its threads haven't reached this Mac for ${age(arrivedAt, now)}` : "none of its threads reached this Mac"));
+  const threadDue = report.host === here.host ? 0 : hadAnHourAgo(seen, `${name}:sync`, threadAt, now);
+  if ((reached.get(report.host) ?? 0) < threadDue) {
+    problems.push(problem(name, "sync", `its threads from ${age(threadDue, now)} ago haven't reached this Mac`));
   }
   return problems;
 }
 
-async function checkMachine(machine, here, reached) {
+// The newest time a machine reported BEHIND_MS ago or earlier (0 before an hour of rounds), so a
+// machine back from a quiet night, or an agent writing right now, is a sync in flight.
+function hadAnHourAgo(seen, key, at, now) {
+  const rounds = [...(seen.get(key) ?? []), { round: now, at }];
+  const old = rounds.filter((r) => now - r.round >= BEHIND_MS);
+  seen.set(key, [...old.slice(-1), ...rounds.filter((r) => now - r.round < BEHIND_MS)]);
+  return old.at(-1)?.at ?? 0;
+}
+
+async function checkMachine(machine, here, reached, seen) {
   let report = await probe(machine.name);
   if (report.unreachable) return []; // herdr shows a machine it can't reach
   if (report.key === "missing" && machine.ssh) {
     await restoreKey(machine, report, here);
     report = await probe(machine.name);
   }
-  return problemsOf(machine.name, report, here, reached);
+  return problemsOf(machine.name, report, here, reached, seen);
 }
 
 async function restoreKey(machine, report, here) {
