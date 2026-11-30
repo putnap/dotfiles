@@ -211,6 +211,9 @@
             "vorssaint"
             # Herdr's desktop app: nixpkgs' herdr-desktop trails upstream's releases by weeks.
             "herdr-app"
+            # Dictation into any app: Claude Code's own voice needs a claude.ai sign-in, which
+            # the proxy's ANTHROPIC_AUTH_TOKEN overrides.
+            "handy"
             # Casks, not masApps: mas finds installed apps through Spotlight, which is off here,
             # so bundle reinstalled them on every rebuild.
             "whatsapp"
