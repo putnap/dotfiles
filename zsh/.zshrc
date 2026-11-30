@@ -252,8 +252,20 @@ function auto_venv() {
 #   [[ -f .nvmrc ]] && nvm use
 # }
 
+# Dotfiles follow GitHub: every new shell starts scripts/dotfiles-sync.sh in the background, and the
+# next prompt shows what a run left to say.
+~/dotfiles/scripts/dotfiles-sync.sh </dev/null &>/dev/null &!
+function show_dotfiles_sync_notice() {
+  local notice=~/.local/state/dotfiles-sync/notice
+  if [[ -f $notice ]]; then
+    cat $notice
+    rm -f $notice
+  fi
+}
+
 # Register them all
 add-zsh-hook chpwd auto_venv
+add-zsh-hook precmd show_dotfiles_sync_notice
 # add-zsh-hook chpwd auto_nvm
 
 
