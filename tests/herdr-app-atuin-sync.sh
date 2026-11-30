@@ -25,46 +25,41 @@ registerHooks({
 const { checkAtuinSync, announce, PROBE, parseProbe } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/atuin-sync.js");
 
 const now = Date.parse("2030-01-02T12:00:00Z");
-let clock = now;
-Date.now = () => clock;
+Date.now = () => now;
 const hoursAgo = (h) => new Date(now - h * 3600000).toISOString();
+// A machine's quiet session: its transcript's last message and atuin's copy of it there ("" when missing).
+const session = (id, transcript, thread = transcript) => ({ id, transcript, thread });
 const probeOut = (r) => [
   "host=" + r.host, "key_path=" + r.keyPath, r.keyTarget ? "key_target=" + r.keyTarget : "", "key=" + r.key,
   r.key === "missing" || r.key === "none" ? "" : "key_sum=" + r.sum, r.loggedIn ? "logged_in=1" : "",
-  "transcript_at=" + r.transcript,
-  "thread=" + (r.thread ? JSON.stringify({ host: r.host, updated_at: r.thread }) : ""),
-].join("\n");
+  ...r.sessions.map((s) => \`session=\${s.id} \${s.transcript} \${s.thread}\`),
+].join("\\n");
 
-let mac, box, macThreads, calls, seen;
+let mac, box, onMac, calls;
 globalThis.listed = { machines: [{ name: "devbox", target: "devbox", via: false }] };
 globalThis.exec = async (command, args, options = {}) => {
   calls.push({ command, args, on: options.on ?? null });
-  const script = args.at(-1), on = options.on ?? null;
+  const on = options.on ?? null;
   if (args[0] === "-c" && args[1].startsWith("ssh")) { box.key = "memory"; box.sum = mac.sum; return { code: 0, stdout: "", stderr: "" }; }
-  if (script === "atuin threads list --style ndjson") {
-    return { code: 0, stdout: macThreads.map((t) => JSON.stringify(t)).join("\n"), stderr: "" };
-  }
-  if (script.includes("atuin info")) return { code: 0, stdout: probeOut(on === "devbox" ? box : mac), stderr: "" };
+  if (args[1].includes("atuin info")) return { code: 0, stdout: probeOut(on === "devbox" ? box : mac), stderr: "" };
+  if (args[1].includes("for id;")) return { code: 0, stdout: args.slice(3).map((id) => \`\${id} \${onMac[id] ?? ""}\`).join("\\n"), stderr: "" };
   return { code: 0, stdout: "", stderr: "" };
 };
 const fresh = () => {
-  mac = { host: "mac", keyPath: "/Users/me/.local/share/atuin/key", key: "file", sum: "right", loggedIn: true, transcript: hoursAgo(0), thread: hoursAgo(0) };
-  box = { host: "box", keyPath: "/home/me/.atuin/data/key", keyTarget: "/run/user/7/atuin/key", key: "memory", sum: "right", loggedIn: true, transcript: hoursAgo(0), thread: hoursAgo(0) };
-  macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(0) }];
+  mac = { host: "mac", keyPath: "/Users/me/.local/share/atuin/key", key: "file", sum: "right", loggedIn: true, sessions: [session("m1", hoursAgo(1))] };
+  box = { host: "box", keyPath: "/home/me/.atuin/data/key", keyTarget: "/run/user/7/atuin/key", key: "memory", sum: "right", loggedIn: true,
+    sessions: [session("b1", hoursAgo(2)), session("b2", hoursAgo(5))] };
+  onMac = { b1: hoursAgo(2), b2: hoursAgo(5) };
   calls = [];
   globalThis.toasts = [];
-  seen = new Map();
-  clock = now;
 };
-const texts = async () => (await checkAtuinSync(seen)).map((p) => p.text);
-// Two rounds an hour apart: before is the scene then, after is now; returns now's problems.
-const anHourApart = async (before, after) => {
-  clock = now - 3600000; before(); await texts();
-  clock = now; after(); return texts();
-};
+const texts = async () => (await checkAtuinSync()).map((p) => p.text);
 
 fresh();
-assert.deepEqual(await anHourApart(() => {}, () => {}), [], "all well: no problem");
+assert.deepEqual(await texts(), [], "all well: no problem");
+
+fresh(); box.sessions = []; mac.sessions = [];
+assert.deepEqual(await texts(), [], "a quiet day: nothing to check, nothing said");
 
 fresh(); box.key = "file"; box.sum = "random";
 assert.deepEqual(await texts(), ["devbox: its atuin key isn't this account's"]);
@@ -72,29 +67,27 @@ assert.deepEqual(await texts(), ["devbox: its atuin key isn't this account's"]);
 fresh(); box.loggedIn = false;
 assert.deepEqual(await texts(), ["devbox: atuin isn't logged in"]);
 
-fresh();
-assert.deepEqual(await anHourApart(() => { box.transcript = hoursAgo(1); box.thread = hoursAgo(5); }, () => { box.transcript = hoursAgo(0); }),
-  ["devbox: its agents' messages from 1 hour ago aren't captured"], "capture stopped while transcripts move on");
+fresh(); box.sessions[0].thread = "";
+assert.deepEqual(await texts(), ["devbox: its session from 2 hours ago isn't captured"], "a session atuin never saw");
 
-fresh();
-assert.deepEqual(await anHourApart(() => { box.transcript = hoursAgo(1); box.thread = hoursAgo(1.05); }, () => { box.thread = hoursAgo(0.05); }), [],
-  "a capture a few minutes behind a working agent is in flight");
+fresh(); box.sessions = [session("b1", hoursAgo(2), hoursAgo(2.5)), session("b2", hoursAgo(5), hoursAgo(6))];
+assert.deepEqual(await texts(), ["devbox: its 2 sessions since 5 hours ago aren't captured"],
+  "capture that stopped partway through a session");
 
-fresh(); // The box sat idle overnight; an agent there started again this morning.
-box.thread = hoursAgo(0); macThreads = [{ host: "mac", updated_at: hoursAgo(0) }, { host: "box", updated_at: hoursAgo(8) }];
-assert.deepEqual(await texts(), [], "a box back from a quiet night is a sync in flight");
+fresh(); mac.sessions = [session("m1", new Date(now - 45 * 60000).toISOString(), "")];
+assert.deepEqual(await texts(), ["this Mac: its session from 45 minutes ago isn't captured"], "this Mac's own capture counts too");
 
-fresh();
-assert.deepEqual(await anHourApart(() => { box.thread = hoursAgo(1); macThreads = [{ host: "box", updated_at: hoursAgo(72) }]; }, () => { box.thread = hoursAgo(0); }),
-  ["devbox: its threads from 1 hour ago haven't reached this Mac"], "sync stopped");
+fresh(); delete onMac.b1;
+assert.deepEqual(await texts(), ["devbox: its session from 2 hours ago hasn't reached this Mac"], "sync stopped");
 
-fresh(); // An agent writing all along, this Mac half an hour behind it.
-assert.deepEqual(await anHourApart(() => { box.thread = hoursAgo(1); macThreads = [{ host: "box", updated_at: hoursAgo(1.5) }]; },
-  () => { box.thread = hoursAgo(0); macThreads = [{ host: "box", updated_at: hoursAgo(0.5) }]; }), [], "half an hour behind is a sync in flight");
+fresh(); onMac.b2 = hoursAgo(5.5);
+assert.deepEqual(await texts(), ["devbox: its session from 5 hours ago hasn't reached this Mac"], "this Mac holds an older copy");
 
-fresh();
-assert.deepEqual(await anHourApart(() => { mac.transcript = hoursAgo(1); mac.thread = hoursAgo(3); }, () => { mac.transcript = hoursAgo(0); }),
-  ["this Mac: its agents' messages from 1 hour ago aren't captured"], "this Mac's own capture counts too");
+fresh(); box.sessions[0].thread = ""; delete onMac.b1;
+assert.deepEqual(await texts(), ["devbox: its session from 2 hours ago isn't captured"], "not captured is said once, not as unsynced too");
+
+fresh(); box.sessions = [session("b1", hoursAgo(2), new Date(now - 2 * 3600000 - 20000).toISOString())];
+assert.deepEqual(await texts(), [], "a copy seconds short of the transcript is whole");
 
 fresh(); box.key = "missing";
 assert.deepEqual(await texts(), [], "a key gone after a reboot comes back");
@@ -116,20 +109,27 @@ announce([p("devbox:sync", "devbox: … for 2 hours")], [p("devbox:sync", "devbo
 assert.equal(globalThis.toasts.length, 1, "the same problem, an hour older, is no new toast");
 announce([p("devbox:sync", "x")], []);
 assert.deepEqual(globalThis.toasts.map((t) => t.level), ["error", "success"], "its end is said too");
-// The probe itself under dash, a Linux box's sh: a title's \\n stays inside the thread's JSON.
+// The probe itself under dash, a Linux box's sh, on a home with a quiet session, a busy one and one
+// without messages: only the quiet one is read, whole, though its title has a \\n.
 const { execFileSync } = await import("node:child_process");
 const probed = parseProbe(execFileSync("/bin/dash", ["-c", PROBE], { encoding: "utf8", env: { PATH: "$scratch/bin:/usr/bin:/bin", HOME: "$scratch" } }));
-assert.equal(probed.threadAt, Date.parse("2030-01-02T11:00:00Z"), "a thread whose title has a line break is read whole");
+assert.deepEqual(probed.sessions, [{ id: "quiet", transcriptAt: Date.parse("2030-01-02T10:00:00Z"), threadAt: Date.parse("2030-01-02T10:00:00Z") }]);
 console.log("ok");
 TEST
-mkdir -p "$scratch/bin"
+mkdir -p "$scratch/bin" "$scratch/.claude/projects/-home-me-app"
 cat > "$scratch/bin/atuin" <<'STUB'
 #!/bin/sh
-case "$1" in
-  info) printf 'key path: /nowhere/key\nhost id: box\n' ;;
-  threads) printf '%s\n' '{"host":"box","updated_at":"2030-01-02T11:00:00Z","title":"line one\nline two"}' ;;
+case "$1 $2" in
+  info*) printf 'key path: /nowhere/key\nhost id: box\n' ;;
+  "threads show") [ "$3" = quiet ] && printf '%s\n' '{"kind":"session","session_id":"quiet","updated_at":"2030-01-02T10:00:00Z","title":"line one\nline two"}' '{"kind":"message","updated_at":"2020-01-01T00:00:00Z"}' ;;
   *) exit 1 ;;
 esac
 STUB
 chmod +x "$scratch/bin/atuin"
+projects="$scratch/.claude/projects/-home-me-app"
+printf '%s\n' '{"type":"user","timestamp":"2030-01-02T09:00:00Z"}' '{"type":"assistant","timestamp":"2030-01-02T10:00:00Z"}' > "$projects/quiet.jsonl"
+printf '%s\n' '{"type":"summary"}' > "$projects/empty.jsonl"
+touch -t "$(date -v-2H +%Y%m%d%H%M 2>/dev/null || date -d '2 hours ago' +%Y%m%d%H%M)" "$projects/quiet.jsonl" "$projects/empty.jsonl"
+printf '%s\n' '{"type":"user","timestamp":"2030-01-02T11:59:00Z"}' > "$projects/busy.jsonl"
+touch -t "$(date -v-5M +%Y%m%d%H%M 2>/dev/null || date -d '5 minutes ago' +%Y%m%d%H%M)" "$projects/busy.jsonl"
 node "$scratch/test.mjs"

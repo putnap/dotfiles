@@ -40,7 +40,6 @@ export default class Tree extends View {
     this.accountsOpen = false;
     this.reviews = null; // not asked yet
     this.atuinProblems = [];
-    this.atuinSeen = new Map();
     cx.spawn(async (cx) => this.receiveCommands(cx));
     if (checking()) return; // a check loads the mod once; git, gh and lsof would run for real
     this.startRefreshing(cx);
@@ -107,7 +106,7 @@ export default class Tree extends View {
 
   refreshAtuinSync(cx) {
     cx.spawn(async (cx) => {
-      const problems = await checkAtuinSync(this.atuinSeen);
+      const problems = await checkAtuinSync();
       announce(this.atuinProblems, problems);
       this.atuinProblems = problems;
       cx.notify();
