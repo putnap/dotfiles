@@ -91,10 +91,11 @@ state.focused = { space: "local", cwd: "/repo" };
 await command("press:ctrl-g");
 assert.deepEqual(state.hc.at(-1), ["run", "--bg", "--json", "--cwd", "/repo", "--", "bash", "/app/mods/git-worktree/pick.sh", "", "/repo"], "from here: started in the folder");
 
-// lazygit runs where the focused terminal is: on the lab in its folder, here in yours.
+// lazygit runs where the focused terminal is: on the lab in its folder, here in yours. On the lab
+// through its login zsh: herdr-core's own PATH there lacks the tools a shell finds.
 state.focused = { space: "remote", cwd: "/lab/repo" };
 await command("press:g");
-assert.deepEqual(state.hc.at(-1), ["run", "--bg", "--json", "--on", "lab", "--cwd", "/lab/repo", "--", "lazygit"], "from the lab: on the lab, in its folder");
+assert.deepEqual(state.hc.at(-1), ["run", "--bg", "--json", "--on", "lab", "--cwd", "/lab/repo", "--", "zsh", "-lic", 'exec "\$@"', "zsh", "lazygit"], "from the lab: on the lab, in its folder, through its shell");
 state.focused = { space: "local", cwd: "/repo" };
 await command("lazygit");
 assert.deepEqual(state.hc.at(-1), ["run", "--bg", "--json", "--cwd", "/repo", "--", "lazygit"], "from here: here, in the folder");

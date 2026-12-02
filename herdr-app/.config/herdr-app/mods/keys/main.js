@@ -402,7 +402,14 @@ function breakPane() {
 // A tool the focused terminal would run itself (lazygit, gh-dash): on its machine, in its folder.
 function toolPopup(argv) {
   const machine = focusedMachine();
-  return openPopup([...(machine ? ["--on", machine] : []), ...folderArgs(focused()?.cwd)], argv);
+  if (!machine) return openPopup(folderArgs(focused()?.cwd), argv);
+  return openPopup(["--on", machine, ...folderArgs(focused()?.cwd)], throughItsShell(argv));
+}
+
+// herdr-core starts a program with its own PATH, which on another machine lacks the tools a shell
+// finds there (mise's on Linux: lazygit, the atuin a Claude hook calls) and what .zshrc sets.
+function throughItsShell(argv) {
+  return ["zsh", "-lic", 'exec "$@"', "zsh", ...argv];
 }
 
 // One of herdr-app's own scripts, which live on this computer: it runs here.
@@ -567,7 +574,7 @@ async function forkAgent(place) {
   const session = await focusedClaudeSession();
   if (!session) return notify({ title: "No Claude session to fork", body: "The focused pane runs no Claude", level: "error" });
   const argv = ["claude", "--resume", session.sessionId, "--fork-session", ...(await permissionMode(session.sessionId))];
-  run("terminal.open", { argv, folder: session.cwd, place });
+  run("terminal.open", { argv: focusedMachine() ? throughItsShell(argv) : argv, folder: session.cwd, place });
 }
 
 async function renameSession() {

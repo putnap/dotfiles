@@ -57,7 +57,8 @@ const command = async (name) => { state.waiting.shift()(name); await settle(); a
 await command("press:<");
 assert.deepEqual([state.notified, state.overlays.at(-1)?.props], [[], { terminal: "lab/t7", name: "old" }], "< on the lab: its session is renamed");
 await command("press:f");
-assert.deepEqual(state.ran.at(-1), ["terminal.open", { argv: ["claude", "--resume", "abc", "--fork-session", "--permission-mode", "plan"], folder: "/home/me/app", place: "right" }], "f on the lab: its session forked in its mode");
+assert.deepEqual(state.ran.at(-1), ["terminal.open", { argv: ["zsh", "-lic", 'exec "\$@"', "zsh", "claude", "--resume", "abc", "--fork-session", "--permission-mode", "plan"], folder: "/home/me/app", place: "right" }],
+  "f on the lab: its session forked in its mode, through the lab's login zsh for its PATH");
 await command("press:r");
 assert.deepEqual(state.ran.at(-1), ["pane.split", { direction: "right", argv: ["hunk", "diff", "--watch", "--transparent-bg", "--agent-notes", "base1"] }], "r on the lab: hunk against the base found there");
 console.log("PASS herdr-app keys remote");
