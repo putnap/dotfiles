@@ -193,7 +193,8 @@ function checkoutRow(key, name, checkout, space, list, target, { here, git }) {
 function checkoutFacts(checkout, spaceId, git) {
   const machine = machineOfSpace(spaceId);
   return {
-    top: machine ? null : checkout?.top ?? null, // ports are read on this machine only
+    machine,
+    top: checkout?.top ?? null,
     branch: checkout?.branch ?? null,
     worktree: Boolean(checkout?.linked),
     changes: checkout?.changes ?? null,

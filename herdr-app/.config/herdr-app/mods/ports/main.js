@@ -1,14 +1,18 @@
 // The tree's globe: a checkout's listening ports as a popup at the pointer, each opening on
-// localhost, drawn as Herdr's context menu. props { ports: [{ port, command }], overlay }.
+// localhost, drawn as Herdr's context menu. props { ports: [{ port, command, ssh }], overlay }.
+// Another machine's ports (`ssh` is how to reach it) are carried to this Mac's localhost first.
 // ↑/↓ or j/k move, Enter opens, Esc closes.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, theme } from "herdr";
+import { props, closeOverlay, theme, exec, notify } from "herdr";
 
 // The shipped menu's measures: 31px rows inside 5px of padding. The tree sizes the popup from
 // them (mods can't share files, so it keeps the same numbers).
 const ROW_HEIGHT = 31;
 const PADDING = 5;
+const FORWARD_SECONDS = 3600;
+// A forward added to a shared ssh connection (ControlMaster) stays for as long as that one lives.
+const OWN_CONNECTION = ["-o", "BatchMode=yes", "-o", "ControlPath=none"];
 
 export default class Ports extends View {
   init(_props, cx) {
@@ -34,9 +38,29 @@ export default class Ports extends View {
   }
 
   open(entry, cx) {
-    cx.open_url(`http://localhost:${entry.port}`);
-    closeOverlay(props().overlay);
+    // The popup closes last: closing it ends this view, and with it whatever it still waits for.
+    cx.spawn(async (cx) => {
+      const carried = !entry.ssh || (await forward(entry.ssh, props()?.ports ?? []));
+      if (carried) cx.open_url(`http://localhost:${entry.port}`);
+      closeOverlay(props().overlay);
+    });
   }
+}
+
+// One ssh carries all the checkout's ports, since a page calls its API on the others. It leaves by
+// itself once the time is up and no page holds a connection. A port an earlier click already
+// carries fails to bind in this ssh and keeps working through that one.
+async function forward(ssh, ports) {
+  const carried = ports.flatMap((p) => ["-L", `${p.port}:localhost:${p.port}`]);
+  const result = await inBackground("ssh", ["-f", ...OWN_CONNECTION, ...carried, ssh, "sleep", String(FORWARD_SECONDS)]);
+  if (result.code !== 0) notify({ title: `No ports from ${ssh}`, body: "ssh could not connect.", level: "error" });
+  return result.code === 0;
+}
+
+// ssh -f keeps the output pipes it was started with, and exec waits for them to close: for the
+// whole forward. Through sh they go to /dev/null, so exec returns once ssh is connected.
+function inBackground(command, args) {
+  return exec("sh", ["-c", 'exec "$@" >/dev/null 2>&1', "sh", command, ...args]);
 }
 
 const MOVES = { down: 1, j: 1, up: -1, k: -1 };

@@ -10,7 +10,7 @@ import { spaceColor, publishSpaceColors } from "./colors.js";
 import { askAccounts, accountsShelf } from "./accounts.js";
 import { askCacheExpiries } from "./cache.js";
 import { askDone, doneShelf } from "./done.js";
-import { askPorts } from "./ports.js";
+import { askPorts, portsKey } from "./ports.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
 import { checkAtuinSync, announce, atuinSyncShelf } from "./atuin-sync.js";
 import { pullArtifacts } from "./artifacts.js";
@@ -78,7 +78,7 @@ export default class Tree extends View {
 
   refreshEachMinute(cx) {
     cx.spawn(async (cx) => {
-      const tops = buildTree(this.git, this.closedFolders).tops.filter((c) => !c.machine).map((c) => c.top);
+      const tops = buildTree(this.git, this.closedFolders).tops;
       [this.cacheExpiries, this.done, this.ports] = await Promise.all([askCacheExpiries(agents()), askDone(), askPorts(tops), pullArtifacts()]);
       cx.notify();
     });
@@ -184,7 +184,7 @@ function expandedView(tree, view) {
 }
 
 function withPorts(row, view) {
-  return { ...row, ports: view.ports[row.top] ?? [] };
+  return { ...row, ports: view.ports[portsKey(row.machine, row.top)] ?? [] };
 }
 
 const ROW_VIEWS = {
