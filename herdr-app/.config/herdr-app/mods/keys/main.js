@@ -9,8 +9,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { run, hc, exec, appHome, readTextFile, keys, panes, spaces, machines, focused, agents, props, openOverlay, closeOverlay, nextCommand, notify, theme, shared, setShared } from "herdr";
 
 const DEFAULT_AGENT = ["claude"];
-const NAV_KEYS = { left: "ctrl+h", down: "ctrl+j", up: "ctrl+k", right: "ctrl+l" };
-const NVIM_KEYS = { left: "<C-h>", down: "<C-j>", up: "<C-k>", right: "<C-l>" };
+const NAV_KEYS = { left: "ctrl-h", down: "ctrl-j", up: "ctrl-k", right: "ctrl-l" };
 const NVIM_WINCMD_KEYS = { left: "h", down: "j", up: "k", right: "l" };
 const NVIM_RESIZE_KEYS = { left: "<C-S-Left>", down: "<C-S-Down>", up: "<C-S-Up>", right: "<C-S-Right>" };
 
@@ -257,7 +256,7 @@ async function navigate(direction) {
   if (!here?.terminal) return run("pane.go", { direction });
   if (focusedProgram(here) === "nvim") return pressNvimKey(here.terminal, direction);
   await goPane(direction);
-  if (focused()?.pane === here.pane) await pressKey(here.terminal, NAV_KEYS[direction]);
+  if (focused()?.pane === here.pane) pressKey(here.terminal, NAV_KEYS[direction]);
 }
 
 // run() only queues the command; focused() shows the move after the app's next turn.
@@ -266,14 +265,11 @@ async function goPane(direction) {
   await exec("true", []);
 }
 
-// Neovim listens on a socket named after its terminal (nvim/lua/plugins/smart-splits.lua): hc keys
-// waits until you stop typing (herdr-core #52), the socket doesn't. An nvim without one gets hc keys.
-// On another machine its at_edge callback reaches that machine's app, not this window, so the edge
-// is checked from here.
+// On another machine Neovim's at_edge callback reaches that machine's app, not this window, so the
+// edge is checked from here, over the socket Neovim listens on (nvim/lua/plugins/smart-splits.lua).
 async function pressNvimKey(terminal, direction) {
   if (focusedMachine() && await nvimAtEdge(terminal, direction)) return goPane(direction);
-  const sent = await sendToNvim(terminal, NVIM_KEYS[direction]);
-  if (sent.code !== 0) await pressKey(terminal, NAV_KEYS[direction]);
+  pressKey(terminal, NAV_KEYS[direction]);
 }
 
 // ctrl+shift+arrows as smart-splits resize (tmux.conf): a Neovim with splits resizes its own
@@ -310,8 +306,9 @@ function focusedProgram(here) {
   return panes().find((p) => p.pane === here.pane)?.program?.key;
 }
 
-function pressKey(terminal, key) {
-  return hc(["keys", terminal, key]);
+// Typed as the person's own key: hc keys waits until they stop typing (herdr-core #52).
+function pressKey(terminal, keys) {
+  run("terminal.send_key", { keys, terminal });
 }
 
 // herdr's last_pane. The docked copy re-renders on every focus change and notes the pane left.

@@ -17,8 +17,8 @@ local function is_listening(socket)
     return false
 end
 
--- herdr-app's keys mod sends ctrl+hjkl here (herdr-app/.config/herdr-app/mods/keys): hc keys
--- waits until you stop typing (herdr-core #52), a socket doesn't.
+-- herdr-app's keys mod asks here about this Neovim's windows and sends its resize keys
+-- (herdr-app/.config/herdr-app/mods/keys); ctrl+hjkl arrive as typed keys.
 local function listen_for_herdr_app()
     local socket = vim.fn.stdpath("state") .. "/hc/" .. vim.env.HC_TERMINAL_ID .. ".sock"
     vim.fn.mkdir(vim.fs.dirname(socket), "p")
