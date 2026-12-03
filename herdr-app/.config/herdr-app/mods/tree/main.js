@@ -13,7 +13,7 @@ import { askDone, doneShelf } from "./done.js";
 import { askPorts, portsKey } from "./ports.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
 import { checkAtuinSync, announce, atuinSyncShelf } from "./atuin-sync.js";
-import { pullArtifacts } from "./artifacts.js";
+import { pullArtifacts, openNewestPage } from "./artifacts.js";
 
 const EXPANDED_WIDTH = 280;
 // The 20px icons with 11px either side.
@@ -153,6 +153,7 @@ const TREE_COMMANDS = {
   "inbox-previous": (view) => view.walk(-1, true),
   attention: (view) => view.jumpToAttention(),
   reviews: () => openReviews(),
+  "open-page": () => openNewestPage(),
 };
 
 // Double-clicking the divider folds or unfolds the sidebar elsewhere; the layout's divider takes
