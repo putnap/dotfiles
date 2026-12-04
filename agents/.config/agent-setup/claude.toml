@@ -13,6 +13,8 @@ autoMemoryEnabled = false
 promptCacheTtl = "1h"
 # Repo MCP servers I never use; each still lists its tool names in every session.
 disabledMcpjsonServers = ["expo", "figma", "outline", "slack"]
+# "auto" was lowered from 1M to about 400k for some accounts; a number keeps it the same on every account.
+autoCompactWindow = 1000000
 
 [env]
 DISABLE_AUTOUPDATER = "1"
