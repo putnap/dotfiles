@@ -7,7 +7,9 @@
 # A space on another machine is a folder of its own under a row naming that machine, even at the
 # same path as a local repository, and its agent in the inbox says which machine it is on. A
 # machine with no space yet still has its row, which is where one is opened from. An agent goes by
-# the name a person gave its pane or tab, else by its terminal's title.
+# the name a person gave its pane or tab, else by its terminal's title. A tab with no agent
+# (a script, plain shells) keeps a row by its name beside its checkout's agents, and so does the
+# lone tab of a folder's own space when other spaces' agents fill the folder.
 # Runs the model in node with the "herdr" module stubbed by the spaces and panes below.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -28,7 +30,7 @@ import { registerHooks } from "node:module";
 registerHooks({
   resolve: (specifier, context, next) => specifier === "herdr" ? { url: "file://$scratch/herdr.mjs", shortCircuit: true } : next(specifier, context),
 });
-const js = "/p/js", goLive = "/p/js-go-live", refactor = "/p/js-refactor", unmakaronin = "/p/js-unmakaronin", review = "/p/js-review";
+const other = "/p/other", js = "/p/js", goLive = "/p/js-go-live", refactor = "/p/js-refactor", unmakaronin = "/p/js-unmakaronin", review = "/p/js-review";
 const space = (id, folder, tab, machine = null) => ({ id, name: id, named: false, folder, machine, tabs: [{ id: tab }] });
 globalThis.herdrState = {
   // spare is connected with no space on it yet.
@@ -36,7 +38,8 @@ globalThis.herdrState = {
   // lab: the same path on another machine, with an agent that needs you.
   // main: a shell in js and an agent in the refactor worktree; goLive: made in js-go-live, its shell now in js; wt: a worktree's agent.
   // The lab's tab and the review agent's pane were named by hand.
-  spaces: [space("main", js, "t-main"), space("goLive", goLive, "t-go"), space("wt", unmakaronin, "t-wt"), space("review", review, "t-rv"), { ...space("lab", js, "t-lab", "lab"), tabs: [{ id: "t-lab", name: "JIT", named: true }] }],
+  // main's second tab runs a script in the refactor worktree, beside the agent of its first tab.
+  spaces: [{ ...space("main", js, "t-main"), tabs: [{ id: "t-main" }, { id: "t-script", name: "Cleanup" }] }, space("goLive", goLive, "t-go"), space("wt", unmakaronin, "t-wt"), space("review", review, "t-rv"), space("solo", other, "t-solo"), space("solo2", other, "t-solo2"), { ...space("lab", js, "t-lab", "lab"), tabs: [{ id: "t-lab", name: "JIT", named: true }] }],
   panes: [
     { pane: "p0", tab: "t-main", terminal: "t0", cwd: js },
     { pane: "p1", tab: "t-main", terminal: "t1", cwd: refactor },
@@ -45,11 +48,17 @@ globalThis.herdrState = {
     { pane: "p4", tab: "t-rv", terminal: "t4", cwd: review },
     { pane: "p5", tab: "t-rv", terminal: "t5", cwd: refactor },
     { pane: "p6", tab: "t-lab", terminal: "lab/t6", cwd: js },
+    // solo owns its folder with one shell tab; solo2's agent is the folder's only other row.
+    { pane: "p9", tab: "t-solo", terminal: "t9", cwd: other },
+    { pane: "p10", tab: "t-solo2", terminal: "t10", cwd: other },
+    { pane: "p7", tab: "t-script", terminal: "t7", cwd: refactor },
+    { pane: "p8", tab: "t-script", terminal: "t8", cwd: refactor },
   ],
   agents: [
     { address: "t1", pane: "p1", space: "main", status: "working", seq: 1, title: "refactor sends" },
     { address: "t3", pane: "p3", space: "wt", status: "working", seq: 2 },
     { address: "t5", pane: "p5", tab: "t-rv", space: "review", status: "working", seq: 3, title: "Claude Code", pane_name: "api" },
+    { address: "t10", pane: "p10", tab: "t-solo2", space: "solo2", status: "working", seq: 5, title: "x" },
     { address: "lab/t6", pane: "p6", tab: "t-lab", space: "lab", status: "blocked", seq: 4, title: "Claude Code" },
   ],
 };
@@ -58,13 +67,14 @@ const checkouts = {
   [refactor]: { top: refactor, repo: js, linked: true, branch: "refactor" },
   [goLive]: { top: goLive, repo: js, linked: true, branch: "go-live" },
   [unmakaronin]: { top: unmakaronin, repo: js, linked: true, branch: "unmakaronin" },
+  [other]: { top: other, repo: other, linked: false, branch: "main" },
   [review]: { top: review, repo: js, linked: true, branch: "review" },
 };
 const git = { checkout: (_m, folder) => checkouts[folder] ?? null, pullRequest: () => null };
 const { buildTree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
 const tree = buildTree(git, new Set());
 const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind + " " + (r.space?.id ?? r.name));
-const want = ["folder main", "checkout main", "agent t1", "agent t3", "checkout review", "agent t5", "machine lab", "folder lab", "agent lab/t6", "machine spare"];
+const want = ["folder main", "checkout main", "agent t1", "checkout Cleanup", "agent t3", "checkout review", "agent t5", "folder solo", "checkout tab 1", "agent t10", "machine lab", "folder lab", "agent lab/t6", "machine spare"];
 if (JSON.stringify(rows) !== JSON.stringify(want)) {
   console.error("FAIL: rows were", rows, "wanted", want);
   process.exit(1);
@@ -72,6 +82,11 @@ if (JSON.stringify(rows) !== JSON.stringify(want)) {
 const reviewTarget = tree.rows.find((r) => r.key === "checkout:review").target;
 if (reviewTarget.pane !== "p4") {
   console.error("FAIL: the review worktree's row lands on", reviewTarget, "wanted its shell p4");
+  process.exit(1);
+}
+const scriptTab = tree.rows.find((r) => r.key === "tab:t-script");
+if (scriptTab.target.pane !== "p7" || scriptTab.branch !== "refactor") {
+  console.error("FAIL: the script tab's row was", scriptTab, "wanted it to land on p7, on the refactor branch");
   process.exit(1);
 }
 const inbox = tree.inbox.map((r) => [r.agent.address, r.machine]);

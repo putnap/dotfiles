@@ -1,7 +1,8 @@
 // The sidebar's rows, drawn and walked in one order, as t3code's project folders: each space a
 // folder, a repository's worktree spaces inside its main checkout's. In a folder, its agents, each
 // with its checkout's branch, pull request and changes; a checkout with no agent (a worktree space,
-// or other checkout a pane is in) gets one row of its own. Below, the inbox: pinned agents, then
+// or other checkout a pane is in) gets one row of its own, and so does each tab with no agent, so
+// no terminal is ever without a row to reach it by. Below, the inbox: pinned agents, then
 // blocked and done ones, newest first. Another machine's folders come last, under a row naming
 // it; in the inbox, where machines mix, its agents say it themselves.
 import { spaces, panes, agents, focused, machines } from "herdr";
@@ -32,7 +33,8 @@ export function buildTree(git, closedFolders) {
   });
 
   const nameOf = Object.fromEntries(trees.map((tree) => [tree.space.id, tree.space.name]));
-  const context = { here, agentOfPane, git, nameOf };
+  const tabsWithAgent = new Set(allPanes.filter((p) => agentOfPane[p.pane]).map((p) => p.tab));
+  const context = { here, agentOfPane, tabsWithAgent, spaceOfTab, git, nameOf };
   const folders = projectFolders(trees);
   return {
     rows: machineSections(folders).flatMap((section) => sectionRows(section, closedFolders, context)),
@@ -148,16 +150,19 @@ function folderRows({ owner, worktrees }, closed, context) {
 }
 
 // A space's agents, its own checkout's first, then each other checkout's; a checkout without
-// agents is a row itself, except the folder's own, which its header stands for.
+// agents is a row itself.
 function spaceEntries(tree, ownsFolder, context) {
   return [...homeEntries(tree, ownsFolder, context), ...groupEntries(tree, context)];
 }
 
 function homeEntries(tree, ownsFolder, context) {
   const home = checkoutEntries(tree.home, tree.checkout, context);
+  if (home.length > 0) return home;
+  // The folder's header only folds it, so the owner's lone tab of shells needs its own row.
+  if (ownsFolder) return tabRows(tree.home, tree.checkout, context);
   // Selecting the space would land on its last-focused pane, often an agent's row further down.
   const target = tree.home.length > 0 ? { pane: shellOf(tree.home).pane } : { space: tree.space.id };
-  return home.length > 0 || ownsFolder ? home : [checkoutRow(`checkout:${tree.space.id}`, worktreeName(tree), tree.checkout, tree.space, tree.home, target, context)];
+  return [checkoutRow(`checkout:${tree.space.id}`, worktreeName(tree), tree.checkout, tree.space, tree.home, target, context)];
 }
 
 function groupEntries(tree, context) {
@@ -172,11 +177,36 @@ function shellOf(list) {
   return list.find((p) => !p.status) ?? list[0];
 }
 
-function checkoutEntries(list, checkout, { here, agentOfPane, git, nameOf }) {
+// A lone tab of shells needs no row here: its caller gives the checkout one.
+function checkoutEntries(list, checkout, context) {
+  const ofAgents = agentRows(list, checkout, context);
+  const ofTabs = tabRows(list, checkout, context);
+  return ofAgents.length === 0 && ofTabs.length === 1 ? [] : [...ofAgents, ...ofTabs];
+}
+
+function agentRows(list, checkout, { here, agentOfPane, git, nameOf }) {
   return list.filter((p) => agentOfPane[p.pane]).map((p) => {
     const agent = agentOfPane[p.pane];
     return { kind: "agent", key: `agent:${agent.address}`, stop: true, agent, spaceName: nameOf[agent.space], ...checkoutFacts(checkout, agent.space, git), here: agent.pane === here?.pane, target: { terminal: agent.address } };
   });
+}
+
+// A tab with no agent in it (a script running, plain shells) is a row by the tab's name: an
+// agent's row is the way to its tab, and without one the tab would have none.
+function tabRows(list, checkout, context) {
+  const shells = list.filter((p) => !context.tabsWithAgent.has(p.tab));
+  return [...new Set(shells.map((p) => p.tab))].map((tab) => {
+    const inTab = shells.filter((p) => p.tab === tab);
+    const space = context.spaceOfTab[tab];
+    return checkoutRow(`tab:${tab}`, tabName(space, tab), checkout, space, inTab, { pane: inTab[0].pane }, context);
+  });
+}
+
+// A tab nobody named goes by its number, as the tab bar shows it.
+function tabName(space, tab) {
+  const at = space.tabs.findIndex((t) => t.id === tab);
+  const name = space.tabs[at].name || String(at + 1);
+  return /^\d+$/.test(name) ? `tab ${name}` : name;
 }
 
 function checkoutRow(key, name, checkout, space, list, target, { here, git }) {
