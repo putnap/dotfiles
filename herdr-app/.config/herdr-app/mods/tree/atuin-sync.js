@@ -15,7 +15,11 @@ const THREAD_AT = String.raw`thread_at() { atuin threads show "$1" --style ndjso
 const QUIET_MINUTES = 30;
 const SLACK_MS = 60 * 1000;
 
-export const PROBE = THREAD_AT + String.raw`
+// A transcript's last message time. Claude Code's own bookkeeping lines (an api-request, a
+// queue-operation) carry timestamps too, but atuin captures only these four kinds.
+const LAST_MESSAGE_AT = String.raw`last_message_at() { tail -n 500 "$1" | grep -E '"type":"(user|assistant|attachment|system)"' | grep -o '"timestamp":"[^"]*"' | tail -1 | cut -d '"' -f 4; }`;
+
+export const PROBE = THREAD_AT + "\n" + LAST_MESSAGE_AT + String.raw`
 info=$(atuin info 2>/dev/null)
 key=$(printf '%s\n' "$info" | sed -n 's/^key path: //p')
 host=$(printf '%s\n' "$info" | sed -n 's/^host id: //p')
@@ -31,7 +35,7 @@ atuin threads show latest >/dev/null 2>&1 || exit 0
 find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -name '*.jsonl' -mmin -1440 -mmin +${QUIET_MINUTES} -exec ls -t {} + 2>/dev/null | head -n 10 |
   while read -r file; do
     id=$(basename "$file" .jsonl)
-    echo "session=$id $(tail -n 500 "$file" | grep -o '"timestamp":"[^"]*"' | tail -1 | cut -d '"' -f 4) $(thread_at "$id")"
+    echo "session=$id $(last_message_at "$file") $(thread_at "$id")"
   done
 `;
 

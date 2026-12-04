@@ -131,7 +131,8 @@ esac
 STUB
 chmod +x "$scratch/bin/atuin"
 projects="$scratch/.claude/projects/-home-me-app"
-printf '%s\n' '{"type":"user","timestamp":"2030-01-02T09:00:00Z"}' '{"type":"assistant","timestamp":"2030-01-02T10:00:00Z"}' > "$projects/quiet.jsonl"
+# The request that was never answered is Claude Code's bookkeeping, not a message atuin captures.
+printf '%s\n' '{"type":"user","timestamp":"2030-01-02T09:00:00Z"}' '{"type":"assistant","timestamp":"2030-01-02T10:00:00Z"}' '{"type":"api-request","timestamp":"2030-01-02T10:03:00Z"}' > "$projects/quiet.jsonl"
 printf '%s\n' '{"type":"summary"}' > "$projects/empty.jsonl"
 touch -t "$(date -v-2H +%Y%m%d%H%M 2>/dev/null || date -d '2 hours ago' +%Y%m%d%H%M)" "$projects/quiet.jsonl" "$projects/empty.jsonl"
 printf '%s\n' '{"type":"user","timestamp":"2030-01-02T11:59:00Z"}' > "$projects/busy.jsonl"
