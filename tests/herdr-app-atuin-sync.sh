@@ -114,6 +114,10 @@ assert.deepEqual(globalThis.toasts.map((t) => t.level), ["error", "success"], "i
 const { execFileSync } = await import("node:child_process");
 const probed = parseProbe(execFileSync("/bin/dash", ["-c", PROBE], { encoding: "utf8", env: { PATH: "$scratch/bin:/usr/bin:/bin", HOME: "$scratch" } }));
 assert.deepEqual(probed.sessions, [{ id: "quiet", transcriptAt: Date.parse("2030-01-02T10:00:00Z"), threadAt: Date.parse("2030-01-02T10:00:00Z") }]);
+// Right after its daemon starts atuin fails every lookup: that round compares no session.
+const starting = parseProbe(execFileSync("/bin/dash", ["-c", PROBE], { encoding: "utf8", env: { PATH: "$scratch/bin:/usr/bin:/bin", HOME: "$scratch", ATUIN_STARTING: "1" } }));
+assert.equal(starting.host, "box", "the rest of the probe still answers");
+assert.deepEqual(starting.sessions, [], "no session reads as uncaptured while atuin's threads don't answer");
 console.log("ok");
 TEST
 mkdir -p "$scratch/bin" "$scratch/.claude/projects/-home-me-app"
@@ -121,7 +125,7 @@ cat > "$scratch/bin/atuin" <<'STUB'
 #!/bin/sh
 case "$1 $2" in
   info*) printf 'key path: /nowhere/key\nhost id: box\n' ;;
-  "threads show") [ "$3" = quiet ] && printf '%s\n' '{"kind":"session","session_id":"quiet","updated_at":"2030-01-02T10:00:00Z","title":"line one\nline two"}' '{"kind":"message","updated_at":"2020-01-01T00:00:00Z"}' ;;
+  "threads show") [ -z "${ATUIN_STARTING:-}" ] || exit 1; [ "$3" = quiet ] || [ "$3" = latest ] || exit 1; printf '%s\n' '{"kind":"session","session_id":"quiet","updated_at":"2030-01-02T10:00:00Z","title":"line one\nline two"}' '{"kind":"message","updated_at":"2020-01-01T00:00:00Z"}' ;;
   *) exit 1 ;;
 esac
 STUB

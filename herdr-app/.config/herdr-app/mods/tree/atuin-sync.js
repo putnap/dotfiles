@@ -25,6 +25,8 @@ if [ -L "$key" ]; then echo "key_target=$(readlink "$key")"; fi
 if [ -L "$key" ] && [ ! -e "$key" ]; then echo "key=missing"; elif [ -L "$key" ]; then echo "key=memory"; elif [ -f "$key" ]; then echo "key=file"; else echo "key=none"; fi
 if [ -e "$key" ]; then echo "key_sum=$({ sha256sum || shasum -a 256; } < "$key" 2>/dev/null | cut -c1-64)"; fi
 if atuin status >/dev/null 2>&1; then echo "logged_in=1"; fi
+# Right after its daemon starts atuin fails every lookup, which would read as no session being captured.
+atuin threads show latest >/dev/null 2>&1 || exit 0
 # Each session of the last day quiet for ${QUIET_MINUTES} minutes: its id, its transcript's last message, atuin's.
 find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -name '*.jsonl' -mmin -1440 -mmin +${QUIET_MINUTES} -exec ls -t {} + 2>/dev/null | head -n 10 |
   while read -r file; do
