@@ -21,7 +21,7 @@ const state = globalThis.herdrState;
 export const spaces = () => state.spaces;
 export const panes = () => state.panes;
 export const agents = () => state.agents;
-export const focused = () => null;
+export const focused = () => state.focused ?? null;
 export const machines = () => state.machines;
 export const exec = async () => ({ code: 1, stdout: "", stderr: "" });
 STUB
@@ -106,6 +106,13 @@ const walkRows = ["a", "b", "c"].map((key) => ({ key, stop: true, here: key === 
 const walked = [nextStop(walkRows, null, 1).key, nextStop(walkRows, { key: "a" }, -1).key, nextStop(walkRows, { key: "a" }, 1).key];
 if (JSON.stringify(walked) !== JSON.stringify(["a", "c", "b"])) {
   console.error("FAIL: the walk went", walked, "wanted round to the top, round to the bottom, then the next row");
+  process.exit(1);
+}
+// From a folder's own tab, whose header is lit along with its row, one press reaches the next row.
+globalThis.herdrState.focused = { pane: "p9", space: "solo" };
+const fromOwnTab = nextStop(buildTree(git, new Set()).rows, null, 1).key;
+if (fromOwnTab !== "agent:t10") {
+  console.error("FAIL: shift+down from the solo folder's own tab landed on", fromOwnTab, "wanted the next row, agent:t10");
   process.exit(1);
 }
 console.log("ok herdr-app tree folders");

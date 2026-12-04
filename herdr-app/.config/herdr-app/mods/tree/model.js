@@ -63,13 +63,20 @@ function spaceName(space, checkout) {
 // row the focus is on when it has moved since, round the ends. The tree walk leaves the inbox
 // out: its agents are rows of the tree too, so walking on into it jumped back up the tree.
 export function nextStop(list, cursor, step) {
-  const found = list.findIndex((r) => (cursor ? r.key === cursor.key : r.here));
+  const found = cursor ? list.findIndex((r) => r.key === cursor.key) : focusedIndex(list);
   const from = found !== -1 ? found : step > 0 ? -1 : list.length;
   for (let i = 1; i <= list.length; i++) {
     const row = list[wrap(from + step * i, list.length)];
     if (row.stop) return row;
   }
   return null;
+}
+
+// A folder's header is lit along with its own tab's row below it: the walk starts from the row
+// it can stop on, or the first press would only land on the row the focus is already on.
+function focusedIndex(list) {
+  const stop = list.findIndex((r) => r.here && r.stop);
+  return stop !== -1 ? stop : list.findIndex((r) => r.here);
 }
 
 // herdr's attention.jump: the agent that most recently came to need you, blocked or done.
