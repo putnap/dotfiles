@@ -7,7 +7,8 @@
 # A space on another machine is a folder of its own under a row naming that machine, even at the
 # same path as a local repository, and its agent in the inbox says which machine it is on. A
 # machine with no space yet still has its row, which is where one is opened from. An agent goes by
-# the name a person gave its pane or tab, else by its terminal's title. A tab with no agent
+# the name a person gave its pane or tab, else by what it was first asked when it has no title of
+# its own, else by its terminal's title. A tab with no agent
 # (a script, plain shells) keeps a row by its name beside its checkout's agents, and so does the
 # lone tab of a folder's own space when other spaces' agents fill the folder. An agent's session
 # started with no tab (hc run, no parent) has a row last on its machine; a sub-agent, a shell and a
@@ -83,7 +84,7 @@ const checkouts = {
 };
 const git = { checkout: (_m, folder) => checkouts[folder] ?? null, pullRequest: () => null };
 const { buildTree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
-const tree = buildTree(git, new Set());
+const tree = buildTree(git, new Set(), { "lab/t6": "never shown", t3: "fix the sync" });
 const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind + " " + (r.space?.id ?? r.name));
 const want = ["folder main", "checkout main", "agent t1", "checkout Cleanup", "agent t3", "checkout review", "agent t5", "folder solo", "checkout tab 1", "agent t10", "session Claude Code", "machine lab", "folder lab", "agent lab/t6", "session eng-1-fix", "machine spare"];
 if (JSON.stringify(rows) !== JSON.stringify(want)) {
@@ -112,8 +113,8 @@ if (JSON.stringify(inbox) !== JSON.stringify([["lab/t6", "lab"]])) {
   process.exit(1);
 }
 const titles = Object.fromEntries([...tree.rows, ...tree.inbox].filter((r) => r.agent).map((r) => [r.agent.address, r.agent.title]));
-if (titles.t1 !== "refactor sends" || titles.t5 !== "api" || titles["lab/t6"] !== "JIT") {
-  console.error("FAIL: agent titles were", titles, "wanted a pane or tab named by hand over the terminal's title");
+if (titles.t1 !== "refactor sends" || titles.t5 !== "api" || titles["lab/t6"] !== "JIT" || titles.t3 !== "fix the sync") {
+  console.error("FAIL: agent titles were", titles, "wanted a pane or tab named by hand over the first prompt, and that over the terminal's title");
   process.exit(1);
 }
 // shift+up/down walk the tree's rows as drawn and wrap at both ends; the inbox, whose agents are
@@ -127,7 +128,7 @@ if (JSON.stringify(walked) !== JSON.stringify(["a", "c", "b"])) {
 }
 // From a folder's own tab, whose header is lit along with its row, one press reaches the next row.
 globalThis.herdrState.focused = { pane: "p9", space: "solo" };
-const fromOwnTab = nextStop(buildTree(git, new Set()).rows, null, 1).key;
+const fromOwnTab = nextStop(buildTree(git, new Set(), {}).rows, null, 1).key;
 if (fromOwnTab !== "agent:t10") {
   console.error("FAIL: shift+down from the solo folder's own tab landed on", fromOwnTab, "wanted the next row, agent:t10");
   process.exit(1);

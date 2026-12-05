@@ -9,6 +9,7 @@ import { buildTree, nextStop, latestAttention } from "./model.js";
 import { spaceColor, publishSpaceColors } from "./colors.js";
 import { askAccounts, accountsShelf } from "./accounts.js";
 import { askCacheExpiries } from "./cache.js";
+import { askFirstPrompts } from "./prompts.js";
 import { askDone, doneShelf } from "./done.js";
 import { askPorts, portsKey } from "./ports.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
@@ -34,6 +35,7 @@ export default class Tree extends View {
     this.inboxOpen = true;
     this.closedFolders = new Set();
     this.cacheExpiries = {};
+    this.firstPrompts = {};
     this.done = [];
     this.ports = {};
     this.doneOpen = false;
@@ -65,7 +67,7 @@ export default class Tree extends View {
   }
 
   render(cx) {
-    const tree = buildTree(this.git, this.closedFolders);
+    const tree = buildTree(this.git, this.closedFolders, this.firstPrompts);
     this.refreshGit(cx, tree);
     publishSpaceColors(theme(), tree.folderOf);
     setAgentOrder([...tree.inbox, ...tree.rows.filter((r) => r.kind === "agent")].map((r) => r.agent.address));
@@ -76,7 +78,7 @@ export default class Tree extends View {
       .child(foldingEdge(this));
   }
 
-  refreshGit(cx, tree = buildTree(this.git, this.closedFolders)) {
+  refreshGit(cx, tree = buildTree(this.git, this.closedFolders, this.firstPrompts)) {
     cx.spawn(async (cx) => {
       if (await this.git.refresh(tree.paths, tree.tops)) cx.notify();
     });
@@ -84,8 +86,8 @@ export default class Tree extends View {
 
   refreshEachMinute(cx) {
     cx.spawn(async (cx) => {
-      const tops = buildTree(this.git, this.closedFolders).tops;
-      [this.cacheExpiries, this.done, this.ports] = await Promise.all([askCacheExpiries(agents()), askDone(), askPorts(tops), pullArtifacts()]);
+      const tops = buildTree(this.git, this.closedFolders, this.firstPrompts).tops;
+      [this.cacheExpiries, this.firstPrompts, this.done, this.ports] = await Promise.all([askCacheExpiries(agents()), askFirstPrompts(agents()), askDone(), askPorts(tops), pullArtifacts()]);
       cx.notify();
     });
   }
@@ -159,7 +161,7 @@ export default class Tree extends View {
   // A press saves where it landed; when the focus has since moved some other way, the next
   // press starts from wherever the focus is now. Walking only the inbox skips the tree.
   walk(step, inboxOnly) {
-    const tree = buildTree(this.git, this.closedFolders);
+    const tree = buildTree(this.git, this.closedFolders, this.firstPrompts);
     const cursor = this.cursor?.pane === focused()?.pane && (!inboxOnly || this.cursor.inbox) ? this.cursor : null;
     const list = inboxOnly ? cursor?.inbox ?? tree.inbox : tree.rows;
     const row = nextStop(list, cursor, step);
@@ -169,7 +171,7 @@ export default class Tree extends View {
   }
 
   jumpToAttention() {
-    const row = latestAttention(buildTree(this.git, this.closedFolders));
+    const row = latestAttention(buildTree(this.git, this.closedFolders, this.firstPrompts));
     if (row) land(row);
   }
 }

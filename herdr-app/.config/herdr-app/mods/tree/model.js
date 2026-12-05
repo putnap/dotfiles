@@ -9,14 +9,15 @@
 import { spaces, panes, agents, focused, machines, terminals } from "herdr";
 import { ticketOf } from "./git.js";
 
+// firstPrompts: { address: prompt } for the agents with no title of their own (prompts.js).
 // { rows, inbox, paths, tops, folderOf }: paths and tops are what git and gh are asked about;
 // folderOf says which space's folder each space is drawn in (a worktree space, its repository's).
-export function buildTree(git, closedFolders) {
+export function buildTree(git, closedFolders, firstPrompts) {
   const here = focused();
   const allSpaces = spaces();
   const spaceOfTab = Object.fromEntries(allSpaces.flatMap((s) => s.tabs.map((t) => [t.id, s])));
   const allPanes = panes().filter((p) => p.terminal && spaceOfTab[p.tab]);
-  const allAgents = agentsByGivenName(allSpaces);
+  const allAgents = agentsByGivenName(allSpaces, firstPrompts);
   const agentOfPane = Object.fromEntries(allAgents.map((a) => [a.pane, a]));
   const checkoutOf = (p) => git.checkout(spaceOfTab[p.tab].machine, p.cwd);
 
@@ -271,11 +272,11 @@ function worktreeName(tree) {
 
 const URGENCY = ["blocked", "working", "done"];
 
-// An agent goes by the name a person gave its pane or tab; else by its terminal's title, which an
-// agent without its own titles (Claude Code on the devbox) leaves at "Claude Code".
-function agentsByGivenName(allSpaces) {
+// An agent goes by the name a person gave its pane or tab; else by its terminal's title, and one
+// that titles nothing itself (Claude Code on the devbox) by what it was first asked.
+function agentsByGivenName(allSpaces, firstPrompts) {
   const tabNames = Object.fromEntries(allSpaces.flatMap((s) => s.tabs.filter((t) => t.named).map((t) => [t.id, t.name])));
-  return agents().map((agent) => ({ ...agent, title: agent.pane_name || tabNames[agent.tab] || agent.title }));
+  return agents().map((agent) => ({ ...agent, title: agent.pane_name || tabNames[agent.tab] || firstPrompts[agent.address] || agent.title }));
 }
 
 function mostUrgent(list) {
