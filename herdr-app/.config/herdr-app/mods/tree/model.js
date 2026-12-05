@@ -4,8 +4,9 @@
 // or other checkout a pane is in) gets one row of its own, and so does each tab with no agent, so
 // no terminal is ever without a row to reach it by. Below, the inbox: pinned agents, then
 // blocked and done ones, newest first. Another machine's folders come last, under a row naming
-// it; in the inbox, where machines mix, its agents say it themselves.
-import { spaces, panes, agents, focused, machines } from "herdr";
+// it; in the inbox, where machines mix, its agents say it themselves. An agent's session that no
+// space shows comes last on its machine.
+import { spaces, panes, agents, focused, machines, terminals } from "herdr";
 import { ticketOf } from "./git.js";
 
 // { rows, inbox, paths, tops, folderOf }: paths and tops are what git and gh are asked about;
@@ -37,7 +38,7 @@ export function buildTree(git, closedFolders) {
   const context = { here, agentOfPane, tabsWithAgent, spaceOfTab, git, nameOf };
   const folders = projectFolders(trees);
   return {
-    rows: machineSections(folders).flatMap((section) => sectionRows(section, closedFolders, context)),
+    rows: machineSections(folders, sessionsWithoutTab()).flatMap((section) => sectionRows(section, closedFolders, context)),
     folderOf: Object.fromEntries(folders.flatMap((f) => [f.owner, ...f.worktrees].map((tree) => [tree.space.id, f.owner.space]))),
     inbox: inboxRows(allAgents, here, nameOf),
     paths: [...allPanes.map((p) => ({ machine: spaceOfTab[p.tab].machine, folder: p.cwd })), ...allSpaces.map((s) => ({ machine: s.machine, folder: s.folder }))].filter((f) => f.folder),
@@ -91,16 +92,35 @@ function wrap(index, length) {
 
 // This computer's folders first, then each other machine's (`machine` is its name, null here):
 // every machine herdr knows, so one with no space yet still has a row to open one from.
-function machineSections(folders) {
+function machineSections(folders, sessions) {
   const machineOf = (folder) => folder.owner.space.machine ?? null;
   const known = [...machines().map((machine) => machine.name), ...folders.map(machineOf)];
   const others = [...new Set(known)].filter((machine) => machine !== null);
-  return [null, ...others].map((machine) => ({ machine, folders: folders.filter((folder) => machineOf(folder) === machine) }));
+  return [null, ...others].map((machine) => ({
+    machine,
+    folders: folders.filter((folder) => machineOf(folder) === machine),
+    sessions: sessions.filter((session) => session.machine === machine),
+  }));
+}
+
+// An agent started with `hc run` and no parent is nobody's sub-agent and in no tab, so no space
+// shows it: it gets a row, and a click on that gives it a space (Herdr labels the terminals it shows).
+function sessionsWithoutTab() {
+  const strays = terminals().filter((t) => t.state === "live" && t.status && !t.parent && !t.labels?.["herdr.tab"]);
+  return strays.map((t) => {
+    const [terminal, machine = null] = t.address.split("/").reverse();
+    return {
+      kind: "session", key: `session:${t.address}`, stop: false, machine, terminal,
+      name: t.name || t.title || t.address,
+      status: t.status === "error" ? "blocked" : t.status,
+      folder: (t.cwd ?? "").split("/").pop(),
+    };
+  });
 }
 
 // A section's folders; another machine's come under one row naming it, so no row inside has to.
-function sectionRows({ machine, folders }, closedFolders, context) {
-  const rows = folders.flatMap((folder) => folderRows(folder, closedFolders.has(folder.owner.space.id), context));
+function sectionRows({ machine, folders, sessions }, closedFolders, context) {
+  const rows = [...folders.flatMap((folder) => folderRows(folder, closedFolders.has(folder.owner.space.id), context)), ...sessions];
   return machine ? [{ kind: "machine", key: `machine:${machine}`, name: machine, stop: false }, ...rows] : rows;
 }
 

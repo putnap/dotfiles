@@ -17,7 +17,7 @@ STUB
 cat > "$scratch/herdr.mjs" <<'STUB'
 const nothing = () => null;
 export const window = () => globalThis.shownWindow;
-export const run = nothing, spaces = nothing, panes = nothing, focused = nothing, theme = nothing, nextCommand = nothing, setAgentOrder = nothing, keys = nothing, agents = nothing, openOverlay = nothing, notify = nothing, checking = nothing, machines = nothing, shared = nothing, setShared = nothing, exec = nothing, hc = nothing, home = nothing, readTextFile = nothing, appHome = nothing;
+export const run = nothing, spaces = nothing, panes = nothing, focused = nothing, theme = nothing, nextCommand = nothing, setAgentOrder = nothing, keys = nothing, agents = nothing, terminals = nothing, openOverlay = nothing, notify = nothing, checking = nothing, machines = nothing, shared = nothing, setShared = nothing, exec = nothing, hc = nothing, home = nothing, readTextFile = nothing, appHome = nothing;
 STUB
 cat > "$scratch/test.mjs" <<TEST
 import { registerHooks } from "node:module";

@@ -3,7 +3,7 @@
 // to a strip of space tiles instead of hiding it, so shift+up/down still walk it (tree.next / tree.previous).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, notify, checking, window } from "herdr";
+import { run, exec, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, notify, checking, window } from "herdr";
 import { Git, ticketOf } from "./git.js";
 import { buildTree, nextStop, latestAttention } from "./model.js";
 import { spaceColor, publishSpaceColors } from "./colors.js";
@@ -147,7 +147,7 @@ export default class Tree extends View {
   async receiveCommands(cx) {
     for (;;) {
       const command = await nextCommand();
-      TREE_COMMANDS[command]?.(this);
+      TREE_COMMANDS[command]?.(this, cx);
       cx.notify();
     }
   }
@@ -227,6 +227,7 @@ const ROW_VIEWS = {
   folder: (t, row, view) => folderRow(t, row, view),
   agent: (t, row, view) => agentRow(t, withPorts(row, view), view.cacheExpiries[row.agent.address]),
   checkout: (t, row, view) => checkoutRow(t, withPorts(row, view)),
+  session: (t, row) => sessionRow(t, row),
 };
 
 // Another machine's name over its folders, with a rule to the edge: one line for all of them,
@@ -325,6 +326,29 @@ function cacheMark(t, agent, minutes) {
     .tooltip(`Prompt cache expires in ${minutes} min; a reply after that rewrites the whole context`)
     .child(svg(`${ICONS}/clock.svg`).size(11).text_color(t.ansi3))
     .child(div().child(`${minutes}m`));
+}
+
+// An agent's session no space shows: its status, name and folder; a click gives it a space.
+function sessionRow(t, row) {
+  return h_flex().id(`tree-${row.key}`).flex_none().py(5).px(INSET).gap(10).items_center().cursor_pointer()
+    .hover((s) => s.bg(t.hover)).tooltip(SESSION_TOOLTIP).on_click(() => giveSpace(row))
+    .child(h_flex().w(16).flex_none().justify_center().child(BUBBLE_ICONS[row.status](t, false)))
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().h(22).truncate().text_size(TITLE_SIZE).text_color(receded(t)).child(row.name))
+      .child(div().h(18).truncate().text_size(META_SIZE).text_color(t.dim).child(`${row.folder} · no tab yet`)));
+}
+
+const SESSION_TOOLTIP = "Started without a tab · click to give it a space";
+
+// Herdr shows a terminal labelled with a space and a tab on its machine, and makes the ones it
+// doesn't know: a new space in the session's folder. terminal.keep can't, from another machine's space.
+function giveSpace(row) {
+  exec("hc", ["label", row.terminal, `herdr.space=sp${newId()}`, `herdr.tab=tb${newId()}`], { on: row.machine });
+}
+
+// 32 hex digits, as Herdr's own space and tab ids.
+function newId() {
+  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 }
 
 // A checkout nobody's agent works in: a worktree space, or a folder a shell is in.
@@ -575,7 +599,13 @@ function collapsedMachine(t) {
   return div().flex_none().h(1).mx(8).mt(12).bg(t.border);
 }
 
-const COLLAPSED_VIEWS = { machine: collapsedMachine, folder: collapsedRow, agent: collapsedRow, checkout: collapsedRow };
+const COLLAPSED_VIEWS = { machine: collapsedMachine, folder: collapsedRow, agent: collapsedRow, checkout: collapsedRow, session: collapsedSession };
+
+function collapsedSession(t, row) {
+  return h_flex().id(`tree-collapsed-${row.key}`).w_full().h(28).flex_none().items_center().justify_center().cursor_pointer()
+    .tooltip(`${row.name} · ${SESSION_TOOLTIP}`).hover((s) => s.bg(t.hover)).on_click(() => giveSpace(row))
+    .child(h_flex().size(COLLAPSED_ICON_SIZE).items_center().justify_center().child(BUBBLE_ICONS[row.status](t, false)));
+}
 
 function collapsedRow(t, row) {
   return h_flex().id(`tree-collapsed-${row.key}`).w_full().h(28).flex_none().items_center().justify_center().cursor_pointer()
