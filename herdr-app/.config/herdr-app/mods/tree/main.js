@@ -13,6 +13,7 @@ import { askDone, doneShelf } from "./done.js";
 import { askPorts, portsKey } from "./ports.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
 import { checkAtuinSync, announce, atuinSyncShelf } from "./atuin-sync.js";
+import { checkGcloud, signIn, announce as announceGcloud, signInShelf, unsharedShelf, SIGNED_IN_EVERYWHERE } from "./gcloud.js";
 import { pullArtifacts, openNewestPage } from "./artifacts.js";
 
 const EXPANDED_WIDTH = 280;
@@ -40,6 +41,8 @@ export default class Tree extends View {
     this.accountsOpen = false;
     this.reviews = null; // not asked yet
     this.atuinProblems = [];
+    this.gcloud = SIGNED_IN_EVERYWHERE;
+    this.gcloudSigningIn = false;
     cx.spawn(async (cx) => this.receiveCommands(cx));
     if (checking()) return; // a check loads the mod once; git, gh and lsof would run for real
     this.startRefreshing(cx);
@@ -56,6 +59,9 @@ export default class Tree extends View {
     // Also while hidden: it puts a rebooted machine's atuin key back, and the shelf waits for you.
     this.refreshAtuinSync(cx);
     cx.timer.every(300000, (cx) => this.refreshAtuinSync(cx));
+    // Also while hidden: a sign-in that ran out is a toast, and a new one goes on to every machine.
+    this.refreshGcloud(cx);
+    cx.timer.every(300000, (cx) => this.refreshGcloud(cx));
   }
 
   render(cx) {
@@ -113,6 +119,31 @@ export default class Tree extends View {
     });
   }
 
+  refreshGcloud(cx) {
+    cx.spawn(async (cx) => this.updateGcloud(cx));
+  }
+
+  async updateGcloud(cx) {
+    const status = await checkGcloud();
+    announceGcloud(this.gcloud, status);
+    this.gcloud = status;
+    cx.notify();
+  }
+
+  // One at a time: a second gcloud would wait on the same browser sign-in.
+  signInToGcloud(cx) {
+    if (this.gcloudSigningIn) return;
+    this.gcloudSigningIn = true;
+    cx.spawn(async (cx) => {
+      try {
+        await signIn();
+      } finally {
+        this.gcloudSigningIn = false;
+        await this.updateGcloud(cx);
+      }
+    });
+  }
+
   async receiveCommands(cx) {
     for (;;) {
       const command = await nextCommand();
@@ -154,6 +185,7 @@ const TREE_COMMANDS = {
   attention: (view) => view.jumpToAttention(),
   reviews: () => openReviews(),
   "open-page": () => openNewestPage(),
+  "gcloud-sign-in": (view, cx) => view.signInToGcloud(cx),
 };
 
 // Double-clicking the divider folds or unfolds the sidebar elsewhere; the layout's divider takes
@@ -179,6 +211,8 @@ function expandedView(tree, view) {
       .children(tree.rows.map((row) => ROW_VIEWS[row.kind](t, row, view))))
     .when(tree.inbox.length > 0, (el) => el.child(inbox(t, tree.inbox, view)))
     .when(view.atuinProblems.length > 0, (el) => el.child(atuinSyncShelf(t, view.atuinProblems)))
+    .when(view.gcloud.login === "signed-out", (el) => el.child(signInShelf(t, view.gcloudSigningIn, (_e, cx) => { view.signInToGcloud(cx); cx.notify(); })))
+    .when(view.gcloud.unshared.length > 0, (el) => el.child(unsharedShelf(t, view.gcloud.unshared)))
     .when(view.reviews && hasReviews(view.reviews), (el) => el.child(reviewsShelf(t, view.reviews)))
     .when(view.done.length > 0, (el) => el.child(doneShelf(t, view.done, view.doneOpen, (_e, cx) => { view.doneOpen = !view.doneOpen; cx.notify(); }, ICONS)))
     .when(view.accounts.length > 0, (el) => el.child(accountsShelf(t, view.accounts, view.accountsOpen, (_e, cx) => { view.accountsOpen = !view.accountsOpen; view.refreshAccounts(cx); cx.notify(); })));

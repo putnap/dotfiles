@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Mod timers keep running while herdr-app's window is hidden (0.1.18). The tree's polls (git, gh,
 # accounts, reviews) skip a tick while the window isn't shown and run once it is; the atuin sync
-# check runs either way, as it restores a rebooted machine's key.
+# check runs either way, as it restores a rebooted machine's key, and so does the gcloud one, as a
+# sign-in that ran out is a toast.
 # Runs the mod in node with "herdr" and the gpui modules stubbed.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -27,19 +28,21 @@ registerHooks({
 });
 const { default: Tree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/main.js");
 const tree = Object.create(Tree.prototype);
-let polls = 0, atuinChecks = 0;
+let polls = 0, atuinChecks = 0, gcloudChecks = 0;
 for (const name of ["refreshGit", "refreshEachMinute", "refreshAccounts", "refreshReviews"]) tree[name] = () => { polls++; };
 tree.refreshAtuinSync = () => { atuinChecks++; };
+tree.refreshGcloud = () => { gcloudChecks++; };
 const ticks = [];
 const cx = { timer: { every: (_ms, tick) => ticks.push(tick) } };
 tree.startRefreshing(cx);
-assert.equal(ticks.length, 5, "the tree polls on five timers");
+assert.equal(ticks.length, 6, "the tree polls on six timers");
 
-polls = 0; atuinChecks = 0;
+polls = 0; atuinChecks = 0; gcloudChecks = 0;
 globalThis.shownWindow = { visible: false };
 ticks.forEach((tick) => tick(cx));
 assert.equal(polls, 0, "a hidden window polls nothing else");
 assert.equal(atuinChecks, 1, "the atuin sync check runs while hidden");
+assert.equal(gcloudChecks, 1, "the gcloud sign-in check runs while hidden");
 
 globalThis.shownWindow = { visible: true };
 ticks.forEach((tick) => tick(cx));
