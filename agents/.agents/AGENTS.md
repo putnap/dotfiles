@@ -107,6 +107,10 @@ If asked for an unscoped deletion: refuse that path, offer read-only inspection 
 - Give a recommendation, not a survey. Mention an alternative only if you'd pick it under different constraints, in one clause.
 - One question at a time, at the end.
 
+## Worktrees
+
+In a repository that uses worktrees, its main checkout stays on its default branch: read and explore there, write nothing. Before the first edit, branch or commit, move the session into a worktree named for the work (Claude Code: the EnterWorktree tool) and carry on there. One piece of work per worktree; don't start unrelated work in one that is already in use.
+
 ## Instruct shorthand
 
 When the user says `Instruct <something>`, add or update a rule for it — in this file if it's universal, in the repo's own agent docs if it isn't.

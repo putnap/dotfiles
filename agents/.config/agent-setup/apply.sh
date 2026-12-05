@@ -149,12 +149,12 @@ for agent in claude codex; do
   else printf '{}\n' > "$scratch/hook-source"; fi
   # Replace only our hook commands; other integrations retain their ordering.
   # One pass for both files: Codex trusts a hook by its position, so ours must not swap places.
-  jq --arg agent "$agent" --slurpfile workmux "$config/workmux-hooks.json" --slurpfile atuin "$config/atuin-hooks.json" '
-    def ours: (.command // "") | contains("~/.config/agent-setup/workmux-hook.sh") or contains("atuin hook ");
+  jq --arg agent "$agent" --slurpfile workmux "$config/workmux-hooks.json" --slurpfile atuin "$config/atuin-hooks.json" --slurpfile checkout "$config/main-checkout-hooks.json" '
+    def ours: (.command // "") | contains("~/.config/agent-setup/workmux-hook.sh") or contains("atuin hook ") or contains("~/.config/agent-setup/main-checkout-hook.sh");
     .hooks = ((.hooks // {}) | with_entries(.value |= map(
       .hooks |= map(select(ours | not)) |
       select(.hooks | length > 0)))) |
-    reduce (($workmux[0], $atuin[0])[$agent].hooks | to_entries[]) as $event (. ;
+    reduce (($workmux[0], $atuin[0], $checkout[0])[$agent].hooks | to_entries[]) as $event (. ;
       .hooks[$event.key] = ((.hooks[$event.key] // []) + $event.value))
   ' "$scratch/hook-source" > "$source"
 done

@@ -1,0 +1,20 @@
+{
+  "claude": {
+    "hooks": {
+      "PreToolUse": [
+        {
+          "matcher": "^(Edit|Write|NotebookEdit|Bash)$",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash ~/.config/agent-setup/main-checkout-hook.sh"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "codex": {
+    "hooks": {}
+  }
+}

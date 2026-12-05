@@ -21,6 +21,7 @@ for agent in claude codex; do
   jq -e --arg agent "$agent" '[.hooks.Stop[].hooks[].command] | length == 2 and any(. == ("keep-" + $agent + "-hook")) and any(contains("workmux-hook.sh"))' "$file" >/dev/null
 done
 jq -e '.permissions.allow == ["Bash(pnpm:*)"] and .unknown == 42' "$home/.claude/settings.json" >/dev/null
+jq -e '[.hooks.PreToolUse[].hooks[].command] | any(contains("main-checkout-hook.sh"))' "$home/.claude/settings.json" >/dev/null
 dasel -i toml -o json < "$home/.codex/config.toml" | jq -e '.sandbox_mode == "workspace-write" and .projects["/example"].trust_level == "trusted"' >/dev/null
 dasel -i toml -o json < "$home/.codex/config.toml" | jq -e '.hooks.state.example.trusted_hash == "keep-trust" and .hooks.managed_dir == "/example/hooks"' >/dev/null
 dasel -i toml -o json < "$home/.codex/config.toml" | jq -e '.tui.keymap.global.open_transcript == "ctrl-o" and .tui.keymap.global.copy == "alt-c" and .tui.keymap.composer.submit == ["enter"]' >/dev/null
