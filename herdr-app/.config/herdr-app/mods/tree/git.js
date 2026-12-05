@@ -24,11 +24,18 @@ export class Git {
   async refresh(folders, tops) {
     const checkouts = folders.filter(({ machine, folder }) => this.due(`c:${place(machine, folder)}`, CHECKOUT_SECONDS));
     const pulls = tops.filter(({ machine, top }) => this.due(`p:${place(machine, top)}`, PULL_REQUEST_SECONDS));
-    await Promise.all([
-      ...checkouts.map(async ({ machine, folder }) => { this.checkouts[place(machine, folder)] = await askCheckout(machine, folder); }),
-      ...pulls.map(async ({ machine, top }) => { this.pullRequests[place(machine, top)] = await askPullRequest(machine, top); }),
+    await inTurns([
+      ...checkouts.map(({ machine, folder }) => () => this.askAboutCheckout(machine, folder)),
+      ...pulls.map(({ machine, top }) => async () => { this.pullRequests[place(machine, top)] = await askPullRequest(machine, top); }),
     ]);
     return checkouts.length + pulls.length > 0;
+  }
+
+  // An ask that failed (the machine out of reach, herdr-core busy) keeps the last answer:
+  // a forgotten checkout redraws its space as a folder of its own until the next ask.
+  async askAboutCheckout(machine, folder) {
+    const at = place(machine, folder);
+    this.checkouts[at] = await askCheckout(machine, folder).catch(() => this.checkouts[at]);
   }
 
   due(key, seconds) {
@@ -50,16 +57,26 @@ function place(machine, folder) {
   return `${machine ?? ""}:${folder}`;
 }
 
+// herdr-core runs 16 programs at once on a machine and refuses the rest, and a checkout's ask
+// is up to two at a time: four asks leave room for the other things the tree reads.
+const ASKS_AT_ONCE = 4;
+
+async function inTurns(asks) {
+  const waiting = [...asks];
+  const takeTurns = async () => {
+    while (waiting.length > 0) await waiting.shift()();
+  };
+  await Promise.all(Array.from({ length: ASKS_AT_ONCE }, takeTurns));
+}
+
+// null outside git; throws when git couldn't be asked, which is no answer about the folder.
 async function askCheckout(machine, folder) {
-  try {
-    const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD"], { cwd: folder, on: machine });
-    if (r.code !== 0) return null;
-    const [top, repo, branch] = r.stdout.trim().split("\n");
-    const [changes, drift] = await Promise.all([askChanges(machine, top), askDrift(machine, top)]);
-    return { top, repo, linked: repo !== `${top}/.git`, branch: branch === "HEAD" ? null : branch, changes, drift };
-  } catch {
-    return null;
-  }
+  const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD"], { cwd: folder, on: machine });
+  if (r.code !== 0 && r.stderr.includes("not a git repository")) return null;
+  if (r.code !== 0) throw new Error(r.stderr);
+  const [top, repo, branch] = r.stdout.trim().split("\n");
+  const [changes, drift] = await Promise.all([askChanges(machine, top), askDrift(machine, top)]);
+  return { top, repo, linked: repo !== `${top}/.git`, branch: branch === "HEAD" ? null : branch, changes, drift };
 }
 
 // Uncommitted lines added and removed, as t3code's +12 −3; null when there are none.
