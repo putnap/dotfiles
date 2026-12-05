@@ -288,13 +288,12 @@ function agentIcon(t, row) {
     .child(BUBBLE_ICONS[row.agent.status](t, row.here));
 }
 
-// How long a working agent has worked, else how long an idle one has sat; the icon says the rest.
+// How long a working agent has worked; an idle one says nothing, its icon is enough.
 // A cache about to expire takes the slot: replying after it rewrites the whole context.
 function statusTime(t, agent, cacheExpiresAt) {
   const expiring = minutesUntil(cacheExpiresAt);
   if (agent.status === "working") return timer(t, agent, t.working, "Working since", tabOf(agent)?.working_since, workingFor(agent));
   if (expiring !== null) return cacheMark(t, agent, expiring);
-  if (agent.status === "idle") return timer(t, agent, t.dim, "Idle since", tabOf(agent)?.changed_at, sinceChange(agent));
   return div();
 }
 
