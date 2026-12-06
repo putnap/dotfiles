@@ -22,6 +22,8 @@ DISABLE_AUTOUPDATER = "1"
 FORCE_AUTOUPDATE_PLUGINS = "1"
 # Without this, auto memory can turn itself back on despite autoMemoryEnabled.
 CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"
+# The dev box's clock is UTC; this keeps an agent's times the same on every machine.
+TZ = "Europe/Vilnius"
 
 [statusLine]
 type = "command"
