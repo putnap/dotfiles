@@ -100,7 +100,7 @@ echo 'Launcher tests passed: configured provider, cwd, exact forks, invalid iden
 plugin_home=$scratch/plugin-home
 mkdir -p "$plugin_home/.config/herdr" "$scratch/bin"
 printf '{"mcpServers":{"atuin":{}}}\n' > "$plugin_home/.claude.json"
-printf '[{"plugin_id":"devswha.ovis","source":{"kind":"github","owner":"devswha","repo":"ovis"}}]\n' > "$plugin_home/.config/herdr/plugins.json"
+printf '[]\n' > "$plugin_home/.config/herdr/plugins.json"
 cat > "$scratch/bin/herdr" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$TEST_CALLS"
@@ -128,14 +128,15 @@ chmod +x "$scratch/bin/claude"
 : > "$TEST_CALLS"
 HOME=$plugin_home PATH=$scratch/bin:$PATH bash "$repo/agents/.config/agent-setup/apply.sh" --repo "$repo" --home "$plugin_home" --apply --integrations >/dev/null
 grep -qx 'plugin install kryptamine/herdr-auto-title --yes' "$TEST_CALLS"
-if grep -q 'plugin install devswha/ovis' "$TEST_CALLS"; then echo 'installed plugin reinstalled' >&2; exit 1; fi
 grep -qx 'claude plugin marketplace add karanb192/claude-code-mods' "$TEST_CALLS"
 grep -qx 'claude plugin install cache-tax@claude-code-mods --scope user' "$TEST_CALLS"
 # A plugin removed by hand comes back without adding its known marketplace again.
 printf '{"plugins":{}}\n' > "$plugin_home/.claude/plugins/installed_plugins.json"
+printf '[{"plugin_id":"herdr.auto-title","source":{"kind":"github","owner":"kryptamine","repo":"herdr-auto-title"}}]\n' > "$plugin_home/.config/herdr/plugins.json"
 : > "$TEST_CALLS"
 HOME=$plugin_home PATH=$scratch/bin:$PATH bash "$repo/agents/.config/agent-setup/apply.sh" --repo "$repo" --home "$plugin_home" --apply --integrations >/dev/null
 grep -qx 'claude plugin install cache-tax@claude-code-mods --scope user' "$TEST_CALLS"
+if grep -q 'plugin install kryptamine/herdr-auto-title' "$TEST_CALLS"; then echo 'installed plugin reinstalled' >&2; exit 1; fi
 if grep -q 'claude plugin marketplace add' "$TEST_CALLS"; then echo 'known marketplace added again' >&2; exit 1; fi
 : > "$TEST_CALLS"
 HOME=$plugin_home PATH=$scratch/bin:$PATH bash "$repo/agents/.config/agent-setup/apply.sh" --repo "$repo" --home "$plugin_home" --apply --integrations >/dev/null

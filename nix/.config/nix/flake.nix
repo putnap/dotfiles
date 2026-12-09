@@ -86,7 +86,7 @@
                 atuin
                 herdr
                 herdrLinear
-                bun # Ovis's herdr plugin builds and runs on it
+                bun
                 cloudflared
                 codex
 

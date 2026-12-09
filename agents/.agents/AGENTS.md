@@ -111,6 +111,10 @@ If asked for an unscoped deletion: refuse that path, offer read-only inspection 
 
 In a repository that uses worktrees, its main checkout stays on its default branch: read and explore there, write nothing. Before the first edit, branch or commit, move the session into a worktree named for the work (Claude Code: the EnterWorktree tool) and carry on there. One piece of work per worktree; don't start unrelated work in one that is already in use.
 
+## Long-running processes
+
+Start a dev server, watcher or tunnel in its own herdr terminal with `hc run --bg --name <what> --cwd <dir> -- <command>`. Never use `run_in_background`, `&` or `nohup` for them. The user can't see those, and they die with your session. The terminal shows under your tab in the user's sidebar. Read its output with `hc read <name>`, stop it with `hc kill <name>`, and tell the user its name and URL. Where `hc` is missing, run it in the background and say where it runs.
+
 ## Instruct shorthand
 
 When the user says `Instruct <something>`, add or update a rule for it — in this file if it's universal, in the repo's own agent docs if it isn't.
