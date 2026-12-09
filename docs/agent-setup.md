@@ -62,6 +62,7 @@ Rollback restores owned files and the plugin registry; reload herdr afterward. I
 | Claude preferences | `agents/.config/agent-setup/claude.toml` |
 | Codex preferences | `agents/.config/agent-setup/codex.toml` |
 | Atuin shell-history hooks for both agents | `agents/.config/agent-setup/atuin-hooks.json` |
+| A Claude session comes back after its herdr terminal is lost | `agents/.config/agent-setup/resume-hook.sh` |
 | Claude keybindings and theme | `agents/.config/agent-setup/claude-{keybindings,theme}.toml` |
 | Claude statusline and output style | `claude/.claude/` |
 

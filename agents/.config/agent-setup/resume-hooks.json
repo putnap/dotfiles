@@ -1,0 +1,49 @@
+{
+  "claude": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash ~/.config/agent-setup/resume-hook.sh"
+            }
+          ]
+        }
+      ],
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash ~/.config/agent-setup/resume-hook.sh"
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash ~/.config/agent-setup/resume-hook.sh"
+            }
+          ]
+        }
+      ],
+      "SessionEnd": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash ~/.config/agent-setup/resume-hook.sh"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "codex": {
+    "hooks": {}
+  }
+}
