@@ -1,5 +1,0 @@
-# Ovis shows the Herdr desktop app's terminals (herdr-core, hc) instead of herdr's TUI server.
-OVIS_RUNTIME=herdr-core
-# The signed core Herdr.app installs and updates; nix doesn't ship one, as its unsigned builds lose
-# macOS privacy access at every rebuild.
-OVIS_HC_BIN=/Users/papu/.local/bin/herdr-core
