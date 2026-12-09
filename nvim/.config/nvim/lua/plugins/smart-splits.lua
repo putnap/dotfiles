@@ -1,10 +1,8 @@
--- Replaces aserowy/tmux.nvim: one plugin covers both tmux and herdr, and
--- auto-detects which is running (herdr wins when both are present).
--- The tmux side is the TPM plugin in tmux.conf; the herdr side is the local
--- plugin in this repo (herdr/.config/herdr/local-plugins/smart-splits).
+-- Replaces aserowy/tmux.nvim. The tmux side is the TPM plugin in tmux.conf; herdr-app's side
+-- is its keys mod, which talks to the socket below.
 
 local function in_herdr_app()
-    return vim.env.HC_TERMINAL_ID and not vim.env.HERDR_PANE_ID and not vim.env.TMUX
+    return vim.env.HC_TERMINAL_ID and not vim.env.TMUX
 end
 
 -- A killed nvim leaves its socket file behind, and serverstart refuses to replace it.
@@ -43,7 +41,7 @@ return {
     opts = {
         -- Matches the old tmux.nvim resize_step_x/y.
         default_amount = 5,
-        -- Matches tmux.nvim's cycle_navigation = false and herdr's no-neighbor fallthrough.
+        -- Matches tmux.nvim's cycle_navigation = false.
         -- herdr-app has no smart-splits backend, so at an edge its window moves the pane
         -- (herdr-app/.config/herdr-app/mods/keys forwards ctrl+hjkl here).
         at_edge = function(ctx)

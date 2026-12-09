@@ -522,7 +522,7 @@ finish
 }
 
 set_up_mac() {
-TOTAL_STAGES=13
+TOTAL_STAGES=14
 with_nix_path
 
 banner "Set up this Mac from dotfiles"
@@ -543,6 +543,7 @@ stage_each_run "Claude accounts (a lab)" claude_accounts
 stage_each_run "Proxy on the tailnet (a lab)" serve_proxy
 stage_each_run "$LAB_HOST (a lab)" point_lab_dns
 stage_each_run "The lab from this Mac (the main Mac)" reach_lab
+stage "Ovis (the main Mac)" install_ovis
 }
 
 set_up_linux() {
@@ -683,7 +684,7 @@ link_dotfiles() {
     echo '{"layout":"tree"}' > ~/.config/herdr-app/shared.json
   fi
   for package in */; do
-    case "$package" in agents/|claude/|herdr/|workmux/|docs/|tests/|scripts/) continue ;; esac
+    case "$package" in agents/|claude/|docs/|tests/|scripts/) continue ;; esac
     stow -v "${package%/}"
   done
   # atuin's daemon starts with the first rebuild, before Stow, and writes a default
@@ -813,6 +814,21 @@ reach_lab() {
   if hc machine ls 2>/dev/null | grep -qw "$LAB"; then note "herdr already has $LAB."
   else try "Adding $LAB to herdr" hc machine add "$LAB"
   fi
+}
+
+# The main Mac: Ovis shows its herdr-core terminals on the phone. Its installer adds the
+# sh.ovis.server LaunchAgent; Ovis then updates itself (OVIS_AUTO_UPDATE).
+install_ovis() {
+  is_role main || { note "Only on the main Mac."; return; }
+  write_ovis_env
+  if [[ -x ~/.local/bin/ovis ]]; then note "Ovis is already installed."; return; fi
+  try "Installing Ovis" sh -c 'curl -fsSL https://ovis.sh/install.sh | OVIS_RUNTIME=herdr-core OVIS_NO_OPEN=1 sh'
+}
+
+# Ovis reads KEY=value lines from env in its config folder at each start.
+write_ovis_env() {
+  mkdir -p ~/.config/ovis
+  (umask 077 && printf 'OVIS_RUNTIME=herdr-core\nOVIS_HC_BIN=%s\nOVIS_AUTO_UPDATE=1\n' "$HOME/.local/bin/herdr-core" > ~/.config/ovis/env)
 }
 
 proxy_answers() {

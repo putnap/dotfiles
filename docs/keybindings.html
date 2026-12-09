@@ -288,7 +288,6 @@ claims is gone everywhere. Zen and the terminal never receive the same keystroke
     <tr><td><b><code>optional: ["any"]</code> passes modifiers through</b></td><td>In Karabiner, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> against a <code>control+t</code> rule emits <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, not <kbd>Cmd</kbd>+<kbd>T</kbd>. Getting this backwards ruled out a whole modifier for no reason.</td></tr>
     <tr><td><b>There are layers below the config</b></td><td><kbd>⌥⌘</kbd>+<kbd>B</kbd> is Firefox's bookmarks, <kbd>⌥⌘</kbd>+<kbd>D</kbd> is macOS's Dock toggle. Neither appears in any file you can read.</td></tr>
     <tr><td><b>A collision in a file is not a bug</b></td><td>Zen beats macOS Hide Others on <kbd>⌥⌘</kbd>+<kbd>H</kbd> but loses to view-source on <kbd>⌥⌘</kbd>+<kbd>U</kbd>. Only pressing the key tells you.</td></tr>
-    <tr><td><b>herdr plugins must be linked</b></td><td><code>herdr plugin link &lt;path&gt;</code>. Files in <code>local-plugins/</code> do nothing until then, and <code>herdr config check</code> will not mention it — <code>herdr plugin list</code> will.</td></tr>
     <tr><td><b>Direct chords are taxed from every TUI</b></td><td>Anything herdr binds without the prefix is gone from lazygit, yazi, btop, hunk and Claude Code. Prefer the prefix; spend direct chords deliberately.</td></tr>
     <tr><td><b>Most "broken" keys were never loaded</b></td><td>Zen unsynced, Ghostty running stale config, a Lua error aborting the rest of the file. Ask "is it live?" before "is it wrong?".</td></tr>
   </tbody>
@@ -321,11 +320,11 @@ claims is gone everywhere. Zen and the terminal never receive the same keystroke
 </div>
 
 <footer>
-  Sources: <code>aerospace.toml</code>, <code>herdr/config.toml</code>, <code>karabiner.json</code>,
+  Sources: <code>aerospace.toml</code>, <code>herdr-app/keys.json</code>, <code>karabiner.json</code>,
   <code>ghostty/config</code>, <code>zen/customKeys.json</code>, <code>nvim/lua/config/keymaps.lua</code>,
   <code>.zshrc</code>, <code>tmux.conf</code>.
   Zen is installed with <code>zen/sync.sh</code>, not stow — its profile directory is randomly named.
-  Verify changes with <code>herdr config check</code>, <code>ghostty +validate-config</code>,
+  Verify changes with <code>ghostty +validate-config</code>,
   <code>aerospace reload-config --dry-run</code>, <code>zsh -n</code>.
 </footer>
 

@@ -1,4 +1,4 @@
-// herdr's keys (~/.config/herdr/config.toml) where herdr-app has no command for them. The layout
+// The keys herdr's old TUI had where herdr-app has no command for them. The layout
 // docks a hidden copy that takes "keys.<command>" from keys.json; "keys.prefix" opens a second copy
 // as a popup that takes the key after ctrl+\, as herdr's prefix does, and lists what each one does.
 // The popup hands the key back to the docked copy to act on: it closes as the key is pressed, and
@@ -565,7 +565,7 @@ function worktree(action, width, height) {
   openOverlay({ mod: "git-worktree", kind: "dialog", width, height, props: { space: here?.space, folder: here?.cwd, action } });
 }
 
-// herdr's agent fork (agents/.config/agent-setup/control.sh fork): the focused Claude session
+// Agent fork: the focused Claude session
 // resumed as a copy, in its permission mode, beside it or in a tab.
 async function forkAgent(place) {
   const session = await focusedClaudeSession();

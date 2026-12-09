@@ -12,13 +12,7 @@ while (($#)); do
   esac
 done
 for tool in jq dasel stow; do command -v "$tool" >/dev/null || { echo "Missing $tool: the Nix flake installs it on a Mac, mise on Linux." >&2; exit 1; }; done
-# herdr's and workmux's settings go only where herdr runs (a Mac); the dev box runs herdr-core alone.
 packages=(agents claude)
-has_herdr=false
-if command -v herdr >/dev/null; then
-  has_herdr=true
-  packages+=(herdr workmux)
-fi
 if [[ -n $rollback ]]; then
   while IFS= read -r entry; do
     target=$(jq -r '.path' <<< "$entry")
@@ -38,13 +32,6 @@ repo=$(cd "$repo" && pwd -P)
 home=$(cd "$home" && pwd -P)
 real_home=$(cd "$HOME" && pwd -P)
 [[ $integrations == false || $home == "$real_home" ]] || { echo 'Integration installation requires the real home.' >&2; exit 1; }
-if [[ $apply == true && $home == "$real_home" && $has_herdr == true ]]; then
-  status=$(herdr status --json)
-  if jq -e '.server.running and (.server.compatible == false)' <<< "$status" >/dev/null; then
-    echo 'Herdr server/CLI mismatch. Finish active work and restart herdr before applying. No live settings changed.' >&2
-    exit 1
-  fi
-fi
 config=$repo/agents/.config/agent-setup
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -149,12 +136,13 @@ for agent in claude codex; do
   else printf '{}\n' > "$scratch/hook-source"; fi
   # Replace only our hook commands; other integrations retain their ordering.
   # One pass for both files: Codex trusts a hook by its position, so ours must not swap places.
-  jq --arg agent "$agent" --slurpfile workmux "$config/workmux-hooks.json" --slurpfile atuin "$config/atuin-hooks.json" --slurpfile checkout "$config/main-checkout-hooks.json" --slurpfile resume "$config/resume-hooks.json" '
-    def ours: (.command // "") | contains("~/.config/agent-setup/workmux-hook.sh") or contains("atuin hook ") or contains("~/.config/agent-setup/main-checkout-hook.sh") or contains("~/.config/agent-setup/resume-hook.sh");
+  # Retired hooks (workmux's, herdr TUI's integration) count as ours, so an apply removes them.
+  jq --arg agent "$agent" --slurpfile atuin "$config/atuin-hooks.json" --slurpfile checkout "$config/main-checkout-hooks.json" --slurpfile resume "$config/resume-hooks.json" '
+    def ours: (.command // "") | contains("~/.config/agent-setup/workmux-hook.sh") or contains("herdr-agent-state.sh") or contains("atuin hook ") or contains("~/.config/agent-setup/main-checkout-hook.sh") or contains("~/.config/agent-setup/resume-hook.sh");
     .hooks = ((.hooks // {}) | with_entries(.value |= map(
       .hooks |= map(select(ours | not)) |
       select(.hooks | length > 0)))) |
-    reduce (($workmux[0], $atuin[0], $checkout[0], $resume[0])[$agent].hooks | to_entries[]) as $event (. ;
+    reduce (($atuin[0], $checkout[0], $resume[0])[$agent].hooks | to_entries[]) as $event (. ;
       .hooks[$event.key] = ((.hooks[$event.key] // []) + $event.value))
   ' "$scratch/hook-source" > "$source"
 done
@@ -188,18 +176,6 @@ for package in "${packages[@]}"; do
   done < <(find "$repo/$package" \( -name .DS_Store -o -name __pycache__ \) -prune -o \( -type f -o -type l \) -print0)
 done
 if [[ $apply == true ]]; then stow --no-folding --ignore='__pycache__|\.DS_Store' --dir "$repo" --target "$home" "${packages[@]}"; fi
-if [[ $integrations == true && $has_herdr == true ]]; then
-  integration_status=$(herdr integration status)
-  while IFS= read -r agent; do
-    case "$agent" in claude|codex) ;; *) echo "Unknown integration: $agent" >&2; exit 1;; esac
-    if grep -Eq "^$agent: (installed|current)( |$)" <<< "$integration_status"; then continue; fi
-    echo "install herdr integration $agent"
-    if [[ $apply == true ]]; then
-      for relative in .claude/settings.json .claude/hooks/herdr-agent-state.sh .codex/hooks.json .codex/herdr-agent-state.sh .codex/config.toml; do save "$home/$relative"; done
-      herdr integration install "$agent"
-    fi
-  done < <(dasel -i toml -o json < "$repo/herdr/.config/herdr/plugins/config/agents/config.toml" | jq -r '.integrations[]')
-fi
 # Claude's MCP server and plugins need Claude Code itself, which a fresh Linux machine may lack.
 if [[ $integrations == true ]] && command -v claude >/dev/null; then
   # Claude keeps user MCP servers in ~/.claude.json, which it rewrites constantly, so add once.
@@ -212,33 +188,6 @@ if [[ $integrations == true ]] && command -v claude >/dev/null; then
   fi
   install_claude_plugins
 fi
-if [[ $has_herdr == true ]]; then
-  registry=$home/.config/herdr/plugins.json
-  [[ ! -f $registry ]] || cp "$registry" "$scratch/registry"
-  [[ -f $scratch/registry ]] || printf '[]\n' > "$scratch/registry"
-  for plugin in "$repo"/herdr/.config/herdr/local-plugins/*; do
-    [[ -f $plugin/herdr-plugin.toml ]] || continue
-    id=$(dasel -i toml -o json < "$plugin/herdr-plugin.toml" | jq -er '.id')
-    digest=$(shasum -a 256 "$plugin/herdr-plugin.toml" | cut -d ' ' -f 1)
-    jq --arg id "$id" --arg digest "$digest" '._plugins[$id] = $digest' "$scratch/owned" > "$scratch/next"
-    mv "$scratch/next" "$scratch/owned"
-    if jq -e --arg id "$id" --arg root "$plugin" 'any(.[]; .plugin_id == $id and .plugin_root == $root and .enabled)' "$scratch/registry" >/dev/null &&
-       jq -e --arg id "$id" --arg digest "$digest" '._plugins[$id] == $digest' "$scratch/previous" >/dev/null; then continue; fi
-    echo "register herdr plugin $id"
-    if [[ $apply == true && $home == "$real_home" ]]; then save "$registry"; herdr plugin link "$plugin"; fi
-  done
-  # GitHub plugins clone and build over the network, so they install with the integrations.
-  if [[ $integrations == true ]]; then
-    while IFS= read -r source; do
-      if jq -e --arg source "$source" 'any(.[]; .source.kind == "github" and "\(.source.owner)/\(.source.repo)" == $source)' "$scratch/registry" >/dev/null; then continue; fi
-      echo "install herdr plugin $source"
-      if [[ $apply == true ]]; then save "$registry"; herdr plugin install "$source" --yes; fi
-    done < <(dasel -i toml -o json < "$repo/herdr/.config/herdr/plugins/config/agents/config.toml" | jq -r '.plugins[]')
-  fi
-fi
 write "$state" "$scratch/owned"
-if [[ $apply == true && $home == "$real_home" && $has_herdr == true ]] && herdr status --json | jq -e '.server.running' >/dev/null; then
-  herdr server reload-config
-fi
 [[ $count == 0 ]] || echo "Rollback manifest: $backup/manifest.json"
 if [[ $apply == true ]]; then echo 'Applied.'; else echo 'Dry run only. Use --apply to write.'; fi

@@ -1,6 +1,6 @@
 # Shared Claude and Codex setup
 
-The `agents` Stow package owns the shared working agreement, portable skills and native preference fragments. Claude-specific UI files remain in the `claude` package. Herdr owns launch/navigation. Codex's unattended-run policy is managed separately from Claude's permissions.
+The `agents` Stow package owns the shared working agreement, portable skills and native preference fragments. Claude-specific UI files remain in the `claude` package. herdr-app owns launch/navigation. Codex's unattended-run policy is managed separately from Claude's permissions.
 
 ## Apply
 
@@ -12,8 +12,7 @@ nixr
 
 Nix post-activation runs the agent setup as your user, with the newly installed
 tools on PATH. It resolves the checkout through `~/.config/nix`, merges settings,
-Stows files, installs integrations, registers plugins, and reloads compatible
-Herdr configuration. A setup failure fails activation rather than reporting a
+Stows files and installs Claude's MCP server and plugins. A setup failure fails activation rather than reporting a
 successful refresh. `install.sh` also runs the same idempotent setup for bootstrap.
 
 For a pinned refresh without updating dependencies, run
@@ -21,7 +20,7 @@ For a pinned refresh without updating dependencies, run
 the same automatic setup. To review settings changes without applying them, run
 `bash agents/.config/agent-setup/apply.sh --repo "$HOME/dotfiles" --integrations`.
 
-Herdr and Codex use the unmodified Nixpkgs packages. Updates follow the
+Codex uses the unmodified Nixpkgs package. Updates follow the
 versions packaged in Nixpkgs and recorded in `flake.lock`.
 
 The `codex-remote` launchd agent names `/run/current-system/sw/bin/codex` rather
@@ -30,19 +29,13 @@ installed one, and a store path changes on every rebuild, so baking one in
 restarted the app-server daemon on every single activation. The generated plist
 now carries no store path at all, so package changes leave it untouched. It also
 means the daemon keeps running the Codex it started with until something
-restarts it, which is the same trade the Herdr server makes. Note that `nixr`
+restarts it. Note that `nixr`
 updates flake inputs first, so it can move Codex to a new version while sessions
 started on the old one are still attached.
 
-Once active work is finished, run `herdr server stop`, then reopen `herdr` to use
-the new binary. Stopping a server terminates its pane processes; the declared
-restore settings preserve sessions. Setup never stops the server for you.
-
-`install.sh` runs this same setup before the other Stow packages. The flake declares Stow, jq, dasel 3+, fzf and herdr. `install.sh` builds the flake before it. Scripts use Bash and macOS utilities. The one download is a declared GitHub herdr plugin that is not installed yet: `herdr plugin install` clones and builds it, and a failed build fails activation.
+`install.sh` runs this same setup before the other Stow packages. The flake declares Stow, jq, dasel 3+ and fzf. `install.sh` builds the flake before it. Scripts use Bash and macOS utilities.
 
 All owned configuration sources use TOML, including Claude's keybindings and theme. Dasel converts TOML to native JSON where Claude requires it, and converts Codex's merged settings back to TOML. Generated backup manifests and runtime state use JSON; they are not configuration declarations. Existing `jq` resolved to Apple's signed `/usr/bin/jq`; the explicit flake entry makes it a declared Nix dependency on fresh machines.
-
-The apply command refuses a running server/CLI protocol mismatch before changing agent settings. During implementation the installed CLI was 0.9.0 while the production server was 0.8.2. Do not reload the new settings into that older server. Finish or preserve active work before updating the server; stopping it terminates its pane processes. This setup never stops the production server automatically.
 
 Each apply that changes files prints a rollback manifest. Restore it with:
 
@@ -50,7 +43,7 @@ Each apply that changes files prints a rollback manifest. Restore it with:
 bash agents/.config/agent-setup/apply.sh --repo "$PWD" --rollback /path/printed/by/apply/manifest.json
 ```
 
-Rollback restores owned files and the plugin registry; reload herdr afterward. It does not restart agents or revert running processes. Backups contain the original local settings and are kept under `~/.local/state/agent-setup/backups`, outside Git.
+Rollback restores owned files. It does not restart agents or revert running processes. Backups contain the original local settings and are kept under `~/.local/state/agent-setup/backups`, outside Git.
 
 ## Change preferences
 
@@ -58,7 +51,7 @@ Rollback restores owned files and the plugin registry; reload herdr afterward. I
 | --- | --- |
 | Shared working agreement | `agents/.agents/AGENTS.md` |
 | Portable skills | `agents/.agents/skills/` |
-| Default agent, declared herdr integrations and GitHub plugins | `herdr/.config/herdr/plugins/config/agents/config.toml` |
+| Default agent and agent keys | `herdr-app/.config/herdr-app/mods/keys/main.js` |
 | Claude preferences | `agents/.config/agent-setup/claude.toml` |
 | Codex preferences | `agents/.config/agent-setup/codex.toml` |
 | Atuin shell-history hooks for both agents | `agents/.config/agent-setup/atuin-hooks.json` |
@@ -66,7 +59,7 @@ Rollback restores owned files and the plugin registry; reload herdr afterward. I
 | Claude keybindings and theme | `agents/.config/agent-setup/claude-{keybindings,theme}.toml` |
 | Claude statusline and output style | `claude/.claude/` |
 
-Settings fragments are merged; unrelated live settings survive. Removing a previously owned preference removes it only when its live value still equals the old managed value. Protected permission/trust fields are rejected and checked for preservation, except Codex's explicitly managed approval policy, reviewer and sandbox mode. Native integration installers retain their own hook entries.
+Settings fragments are merged; unrelated live settings survive. Removing a previously owned preference removes it only when its live value still equals the old managed value. Protected permission/trust fields are rejected and checked for preservation, except Codex's explicitly managed approval policy, reviewer and sandbox mode. Hooks from other tools keep their entries. Retired hooks (workmux's, the herdr TUI integration's) are removed.
 
 Codex uses `on-request` approvals with `auto_review`, a `workspace-write` sandbox and `sandbox_workspace_write.network_access = false`. Eligible escalations go to an automatic reviewer; a rejection can still interrupt unattended work. This does not grant full access or blanket approval for Python or shell scripts. Existing trust records and additional writable roots remain local and unchanged. These settings take effect after applying the fragment and starting a new Codex session; managed policies or launch overrides can take precedence.
 
@@ -74,24 +67,26 @@ The default agent is Claude, started as plain `claude`. Codex receives no transl
 
 ## Controls
 
+herdr-app's prefix keys live in `herdr-app/.config/herdr-app/mods/keys/main.js`.
+
 | Key | Action |
 | --- | --- |
 | prefix + Shift+C | New tab with configured default agent |
 | Ctrl+Shift+C | New split with configured default agent |
-| prefix + F / Shift+F | Fork focused session into pane / tab |
+| prefix + f / F | Fork the focused Claude session into a pane / tab |
 | prefix + < | Rename the focused Claude session (empty: Claude names it) |
 | Ctrl+G in either agent | External editor (`EDITOR=nvim`) |
 | Ctrl+O in either agent | Native transcript view |
 | Alt+C in Codex | Copy |
 
-Claude's teammate preview moves to Alt+O. Ctrl+Shift+Minus stays herdr split; Claude undo retains Ctrl+Underscore. Shift+Up/Down stay workspace navigation; Claude's other message-selector top/bottom shortcuts remain. Specialized team/task/mode controls retain native semantics.
+Claude's teammate preview moves to Alt+O. Ctrl+Shift+Minus stays herdr-app split; Claude undo retains Ctrl+Underscore. Shift+Up/Down stay workspace navigation; Claude's other message-selector top/bottom shortcuts remain. Specialized team/task/mode controls retain native semantics.
 
 Claude's own statusline (`claude/.claude/statusline-command.sh`) shows
-directory, branch, model and effort, and context used inside each Herdr pane.
+directory, branch, model and effort, and context used.
 Codex keeps its native Catppuccin syntax theme, keypress hints, and native
 context indicator.
 
-Fork shortcuts also work while only the herdr package is Stowed: they resolve the shared helper from this checkout. Older Claude processes can use their exact PID/session registration. Codex processes started before the herdr integration was installed need to be resumed in a new CLI process to register their session identity; the fork command never guesses with `--last`.
+Forks read the focused Claude's session from `~/.claude/sessions/<pid>.json`; Codex sessions have no fork key.
 
 ## Intentional differences
 
@@ -109,15 +104,12 @@ Codex's `realtime_conversation` feature was marked under development by the inst
 
 ```sh
 bash tests/agent-setup.sh
-HERDR_CONFIG_PATH="$PWD/herdr/.config/herdr/config.toml" herdr config check
 ```
 
 Verified during implementation:
 
 - Temporary-home Stow installation, second-apply idempotence and rollback.
 - Native settings merge and preservation of permissions/unrelated settings.
-- Exact provider/session fork command construction and clean failure before pane creation.
-- The agents plugin accepted by herdr 0.9.0 without manifest warnings.
 - Codex app-server accepted the native preference fragment.
 
-Still requires an interactive pass after activation: dictation; native agent launch/fork/restore; common keyboard gestures. The production server has not been stopped or reloaded for these checks.
+Still requires an interactive pass after activation: dictation; native agent launch/fork/restore; common keyboard gestures.

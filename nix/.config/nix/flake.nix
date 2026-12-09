@@ -84,7 +84,6 @@
                 gh
                 gh-dash
                 atuin
-                herdr
                 herdrLinear
                 bun
                 cloudflared
@@ -178,7 +177,6 @@
             "vite-plus"
             "bjarneo/cliamp/cliamp"
             # Prebuilt release binaries; Nix compiled these on every nixpkgs bump.
-            "raine/workmux/workmux"
             "hashicorp/tap/terraform"
           ];
           # Homebrew 6 loads non-official taps only when trusted; nix-darwin marks each one
@@ -188,7 +186,6 @@
             "nikitabobko/tap"
             "tnk-studio/tools"
             "bjarneo/cliamp"
-            "raine/workmux"
             "hashicorp/tap"
           ];
           casks = [
