@@ -10,7 +10,6 @@ import { spaceColor, publishSpaceColors } from "./colors.js";
 import { askAccounts, accountsShelf } from "./accounts.js";
 import { askCacheExpiries } from "./cache.js";
 import { askFirstPrompts } from "./prompts.js";
-import { askDone, doneShelf } from "./done.js";
 import { askPorts, portsKey } from "./ports.js";
 import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
 import { checkAtuinSync, announce, atuinSyncShelf } from "./atuin-sync.js";
@@ -36,9 +35,7 @@ export default class Tree extends View {
     this.closedFolders = new Set();
     this.cacheExpiries = {};
     this.firstPrompts = {};
-    this.done = [];
     this.ports = {};
-    this.doneOpen = false;
     this.accounts = [];
     this.accountsOpen = false;
     this.reviews = null; // not asked yet
@@ -87,7 +84,7 @@ export default class Tree extends View {
   refreshEachMinute(cx) {
     cx.spawn(async (cx) => {
       const tops = buildTree(this.git, this.closedFolders, this.firstPrompts).tops;
-      [this.cacheExpiries, this.firstPrompts, this.done, this.ports] = await Promise.all([askCacheExpiries(agents()), askFirstPrompts(agents()), askDone(), askPorts(tops), pullArtifacts()]);
+      [this.cacheExpiries, this.firstPrompts, this.ports] = await Promise.all([askCacheExpiries(agents()), askFirstPrompts(agents()), askPorts(tops), pullArtifacts()]);
       cx.notify();
     });
   }
@@ -216,7 +213,6 @@ function expandedView(tree, view) {
     .when(view.gcloud.login === "signed-out", (el) => el.child(signInShelf(t, view.gcloudSigningIn, (_e, cx) => { view.signInToGcloud(cx); cx.notify(); })))
     .when(view.gcloud.unshared.length > 0, (el) => el.child(unsharedShelf(t, view.gcloud.unshared)))
     .when(view.reviews && hasReviews(view.reviews), (el) => el.child(reviewsShelf(t, view.reviews)))
-    .when(view.done.length > 0, (el) => el.child(doneShelf(t, view.done, view.doneOpen, (_e, cx) => { view.doneOpen = !view.doneOpen; cx.notify(); }, ICONS)))
     .when(view.accounts.length > 0, (el) => el.child(accountsShelf(t, view.accounts, view.accountsOpen, (_e, cx) => { view.accountsOpen = !view.accountsOpen; view.refreshAccounts(cx); cx.notify(); })));
 }
 

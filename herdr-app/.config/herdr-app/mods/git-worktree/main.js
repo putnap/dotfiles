@@ -3,7 +3,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, agents, terminals, exec, home, checking, notify } from "herdr";
+import { run, props, closeOverlay, theme, spaces, panes, terminals, exec, home, checking, notify } from "herdr";
 import { checkouts, git, repoOf, spaceMachine, createWorktree } from "./create.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -176,20 +176,7 @@ async function lockReason(repo, on) {
 async function removeCheckout(job) {
   const r = await git(job.repo.main, ["worktree", "remove", ...(job.force ? ["--force"] : []), job.repo.top], job.on, 600_000);
   if (!r.ok) return r.err || "git worktree remove failed.";
-  await saveDone(job.done);
   return deleteBranch(job.repo, job.fate, job.on);
-}
-
-// What the Done shelf keeps of a removed worktree: one line of herdr's done.jsonl, which the herdr
-// TUI's close-space.sh writes too. Agent titles are read while its space is still open.
-function doneRecord(repo, space, fate) {
-  const titles = agents().filter((a) => a.space === space.id).map((a) => a.title).filter(Boolean);
-  const pr = fate?.pullRequest;
-  return { at: Date.now(), repo: repo.main, branch: fate?.name ?? null, titles, pull_request: pr ? { number: pr.number, url: pr.url } : null };
-}
-
-function saveDone(record) {
-  return exec("sh", ["-c", 'log="${XDG_STATE_HOME:-$HOME/.local/state}/herdr/done.jsonl"; mkdir -p "${log%/*}" && printf \'%s\\n\' "$1" >> "$log"', "sh", JSON.stringify(record)]);
 }
 
 // The submodule repos git keeps for a checkout (nested ones too, checked out
@@ -329,7 +316,6 @@ export default class Worktree extends View {
   // Checks nothing new is at risk, then leaves the removal to a task that outlives the dialog.
   async remove(cx) {
     const s = this.space();
-    const done = doneRecord(this.repo, s, this.branch);
     const status = await git(this.repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on);
     if (!status.ok) return status.err || "git status failed.";
     // git refuses a worktree with submodules unless forced, because their
@@ -342,7 +328,7 @@ export default class Worktree extends View {
     if (changed) return "It changed since this opened. Enter again removes it anyway.";
     const locked = await lockReason(this.repo, this.on);
     if (locked) return locked;
-    const job = { space: s.id, terminals: terminalsOf(s), repo: this.repo, fate: this.branch, on: this.on, force: this.dirty || mods.length > 0, done };
+    const job = { space: s.id, terminals: terminalsOf(s), repo: this.repo, fate: this.branch, on: this.on, force: this.dirty || mods.length > 0 };
     cx.spawn((cx) => removeWorktree(job, cx), { owner: null });
     return "";
   }
