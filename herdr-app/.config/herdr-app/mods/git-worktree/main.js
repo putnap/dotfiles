@@ -163,17 +163,43 @@ async function programsStopped(addresses, cx) {
   return true;
 }
 
-// Why git won't remove this worktree, or "": `git worktree lock` keeps it.
-async function lockReason(repo, on) {
+// The reason `git worktree lock` gave this worktree: null when unlocked, "" when locked without one.
+async function lockOf(repo, on) {
   const list = await git(repo.main, ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"], on);
-  if (!list.ok) return list.err || "git worktree list failed.";
+  if (!list.ok) throw new Error(list.err || "git worktree list failed.");
   const checkout = list.out.split(/\n\n+/).map((record) => record.split("\n")).find(([path]) => path === `worktree ${repo.top}`);
   const lock = checkout?.find((field) => field === "locked" || field.startsWith("locked "));
-  if (!lock) return "";
-  return lock === "locked" ? "This worktree is locked." : `This worktree is locked: ${lock.slice(7)}`;
+  return lock === undefined ? null : lock.slice("locked ".length);
+}
+
+// Why git won't remove this worktree, or "". A Claude session's lock doesn't count: closing the
+// space ends that session, and removeCheckout releases its lock once it has.
+function lockRefusal(reason) {
+  if (reason === null || claudeSessionPid(reason)) return "";
+  return reason ? `This worktree is locked: ${reason}` : "This worktree is locked.";
+}
+
+// Claude Code locks a worktree it made while its session runs, with this reason. The pid, or null.
+function claudeSessionPid(reason) {
+  return /^claude session .* \(pid (\d+) start \d+\)$/.exec(reason)?.[1] ?? null;
+}
+
+// A killed Claude session leaves its lock behind; one whose process is gone is released.
+async function releaseEndedSessionLock(repo, on) {
+  const pid = claudeSessionPid(await lockOf(repo, on) ?? "");
+  if (!pid) return "";
+  if (await processRuns(pid, on)) return `A Claude session elsewhere still uses this worktree (pid ${pid}).`;
+  const r = await git(repo.main, ["worktree", "unlock", repo.top], on);
+  return r.ok ? "" : r.err || "git worktree unlock failed.";
+}
+
+async function processRuns(pid, on) {
+  return (await exec("ps", ["-p", pid], { on })).code === 0;
 }
 
 async function removeCheckout(job) {
+  const locked = await releaseEndedSessionLock(job.repo, job.on);
+  if (locked) return locked;
   const r = await git(job.repo.main, ["worktree", "remove", ...(job.force ? ["--force"] : []), job.repo.top], job.on, 600_000);
   if (!r.ok) return r.err || "git worktree remove failed.";
   return deleteBranch(job.repo, job.fate, job.on);
@@ -326,7 +352,7 @@ export default class Worktree extends View {
     this.dirty ||= status.out !== "";
     this.unpushed = [...new Set([...this.unpushed, ...unpushed])];
     if (changed) return "It changed since this opened. Enter again removes it anyway.";
-    const locked = await lockReason(this.repo, this.on);
+    const locked = lockRefusal(await lockOf(this.repo, this.on));
     if (locked) return locked;
     const job = { space: s.id, terminals: terminalsOf(s), repo: this.repo, fate: this.branch, on: this.on, force: this.dirty || mods.length > 0 };
     cx.spawn((cx) => removeWorktree(job, cx), { owner: null });

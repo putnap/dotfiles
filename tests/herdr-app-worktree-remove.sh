@@ -2,7 +2,8 @@
 # herdr-app's worktree removal dialog (mods/git-worktree, action "remove") on a real repo whose
 # pull request merged and whose remote branch GitHub already deleted: Enter closes the dialog at
 # once, then the space closes, its programs stop, the worktree and its branch go (the remote
-# branch being gone already is no error), and a toast says it is done. A locked worktree is refused.
+# branch being gone already is no error), and a toast says it is done. A locked worktree is refused,
+# unless a Claude session locked it: its lock is released once that session's process is gone.
 # Runs the mod in node with "herdr" and the gpui modules stubbed; git runs for real, gh answers MERGED.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -19,6 +20,11 @@ git -C "$scratch/app-feat" push -q -u origin feat 2>/dev/null
 git -C "$scratch/origin" branch -q -D feat # GitHub deleting the merged pull request's branch
 git -C "$scratch/app" worktree add -q -b kept "$scratch/app-kept"
 git -C "$scratch/app" worktree lock --reason "on a USB disk" "$scratch/app-kept"
+ended_pid=$(sh -c 'echo $$')
+git -C "$scratch/app" worktree add -q -b ended "$scratch/app-ended"
+git -C "$scratch/app" worktree lock --reason "claude session ended (pid $ended_pid start 1)" "$scratch/app-ended"
+git -C "$scratch/app" worktree add -q -b busy "$scratch/app-busy"
+git -C "$scratch/app" worktree lock --reason "claude session busy (pid $$ start 1)" "$scratch/app-busy"
 
 cat > "$scratch/gpui.mjs" <<'STUB'
 const element = new Proxy(function () {}, { get: () => element, apply: () => element });
@@ -52,7 +58,12 @@ registerHooks({
 });
 const state = globalThis.herdrState = {
   props: { space: "s1", action: "remove", overlay: "o1" },
-  spaces: [{ id: "s1", machine: null, folder: "$scratch/app-feat", tabs: [{ id: "tab1" }] }, { id: "s2", machine: null, folder: "$scratch/app-kept", tabs: [] }],
+  spaces: [
+    { id: "s1", machine: null, folder: "$scratch/app-feat", tabs: [{ id: "tab1" }] },
+    { id: "s2", machine: null, folder: "$scratch/app-kept", tabs: [] },
+    { id: "s3", machine: null, folder: "$scratch/app-ended", tabs: [] },
+    { id: "s4", machine: null, folder: "$scratch/app-busy", tabs: [] },
+  ],
   panes: [{ tab: "tab1", terminal: "t1", cwd: "$scratch/app-feat" }],
   terminals: [{ address: "t1", state: "live" }],
   home: "$scratch",
@@ -90,6 +101,22 @@ assert.deepEqual(spawned.at(-1), { owner: null }, "the removal outlives the dial
 assert.deepEqual(state.events.at(-1)[1], { title: "Worktree deleted", body: "feat", level: "success" }, "the toast says it is done, though the remote branch was gone already");
 assert.equal(existsSync("$scratch/app-feat"), false, "the worktree's folder is gone");
 assert.equal(execFileSync("git", ["-C", "$scratch/app", "branch", "--list", "feat"], { encoding: "utf8" }), "", "the branch is gone");
+
+// Deletes the worktree of space \`id\` and answers the toast it ends with.
+const removeSpace = async (id) => {
+  state.events = [];
+  state.props = { space: id, action: "remove", overlay: "o-" + id };
+  const claudeView = new Worktree();
+  claudeView.init(state.props, cx);
+  await until(() => claudeView.repo !== undefined, "the dialog reads the repo");
+  claudeView.key({ key: "enter" }, cx);
+  await until(() => state.events.some(([name]) => name === "notify"), "a toast once it is done");
+  return state.events.at(-1)[1];
+};
+assert.equal((await removeSpace("s3")).title, "Worktree deleted", "an ended Claude session's lock is released");
+assert.equal(existsSync("$scratch/app-ended"), false, "the ended session's worktree is gone");
+assert.deepEqual(await removeSpace("s4"), { title: "Worktree not deleted", body: "A Claude session elsewhere still uses this worktree (pid $$).", level: "error" });
+assert.equal(existsSync("$scratch/app-busy"), true, "a running Claude session's worktree stays");
 console.log("PASS herdr-app worktree remove");
 TEST
 node "$scratch/test.mjs"
