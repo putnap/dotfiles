@@ -15,10 +15,11 @@ const NOT_TEXT = /\.(png|jpe?g|gif|webp|pdf|ico|zip|gz)$/i;
 export async function handleLink({ link, source }) {
   const page = source.machine && link.kind === "file" ? link.raw.match(ARTIFACT)?.[1] : null;
   if (page) return openArtifact(page, source.machine);
-  if (link.kind !== "file" || !link.path || NOT_TEXT.test(link.path)) return "pass";
   const nvim = nvimInTab(source.tab);
-  if (!nvim || !(await isFile(link.path))) return "pass";
-  const opened = await openInNvim(nvim.terminal, link.path, position(link.raw));
+  const path = link.kind === "file" ? filePath(link, source) : null;
+  if (!nvim || !path || NOT_TEXT.test(path)) return "pass";
+  if (!(await isFile(path, source.machine))) return "pass";
+  const opened = await openInNvim(nvim.terminal, path, position(link.raw), source.machine);
   if (!opened) return "pass";
   run("pane.focus", { pane: nvim.pane });
   return "handled";
@@ -53,8 +54,17 @@ function nvimInTab(tab) {
   return panes().find((p) => p.tab === tab && p.program?.key === "nvim");
 }
 
-async function isFile(path) {
-  return (await exec("test", ["-f", path])).code === 0;
+// Herdr resolves only this machine's paths. Another machine's is the clicked text, without its
+// :line:column or the sentence's punctuation, from the folder its terminal is in.
+function filePath(link, source) {
+  if (!source.machine) return link.path;
+  const text = link.raw.replace(/(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)?[.,;:)]*$/, "");
+  if (text.startsWith("/")) return text;
+  return source.cwd ? `${source.cwd}/${text}` : null;
+}
+
+async function isFile(path, machine) {
+  return (await exec("test", ["-f", path], { on: machine })).code === 0;
 }
 
 // The line and column from a diagnostic suffix: "file.rs:42" or "file.rs:42:7".
@@ -63,12 +73,13 @@ function position(raw) {
   return { line: Number(match?.[1] ?? 0), column: Number(match?.[2] ?? 1) };
 }
 
-// Neovim listens on a socket named after its terminal (nvim/lua/plugins/smart-splits.lua).
-async function openInNvim(terminal, path, { line, column }) {
-  const socket = `${home()}/.local/state/nvim/hc/${terminal}.sock`;
+// Neovim listens on a socket named after its terminal (nvim/lua/plugins/smart-splits.lua), in the
+// home of the machine it runs on.
+async function openInNvim(terminal, path, { line, column }, machine) {
   const jump = line > 0 ? ` .. execute('call cursor(${line}, ${column})')` : "";
   const expression = `execute('edit ' .. fnameescape(${vimString(path)}))${jump}`;
-  return (await exec("nvim", ["--server", socket, "--remote-expr", expression])).code === 0;
+  const send = 'exec nvim --server "$HOME/.local/state/nvim/hc/$1.sock" --remote-expr "$2"';
+  return (await exec("sh", ["-c", send, "sh", terminal, expression], { on: machine })).code === 0;
 }
 
 function vimString(text) {
