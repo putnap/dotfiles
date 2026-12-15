@@ -4,8 +4,8 @@
 // or other checkout a pane is in) gets one row of its own, and so does each tab with no agent, so
 // no terminal is ever without a row to reach it by. Below, the inbox: pinned agents, then
 // blocked and done ones, newest first. Another machine's folders come last, under a row naming
-// it; in the inbox, where machines mix, its agents say it themselves. An agent's session that no
-// space shows comes last on its machine.
+// it; in the inbox, where machines mix, its agents say it themselves. A terminal no tab shows
+// comes right under whoever started it, else last on its machine.
 import { spaces, panes, agents, focused, machines, terminals } from "herdr";
 import { ticketOf } from "./git.js";
 
@@ -104,25 +104,41 @@ function machineSections(folders, sessions) {
   }));
 }
 
-// An agent started with `hc run` and no parent is nobody's sub-agent and in no tab, so no space
-// shows it: it gets a row, and a click on that gives it a space (Herdr labels the terminals it shows).
+// Every live terminal no tab shows gets a row, so what an agent starts with `hc run` is where it
+// told you it is; a click gives it a space (Herdr labels the terminals it shows).
 function sessionsWithoutTab() {
-  const strays = terminals().filter((t) => t.state === "live" && t.status && !t.parent && !t.labels?.["herdr.tab"]);
+  const strays = terminals().filter((t) => t.state === "live" && !t.labels?.["herdr.tab"]);
   return strays.map((t) => {
     const [terminal, machine = null] = t.address.split("/").reverse();
     return {
       kind: "session", key: `session:${t.address}`, stop: false, machine, terminal,
+      address: t.address, parent: t.parent ?? null,
       name: t.name || t.title || t.address,
-      status: t.status === "error" ? "blocked" : t.status,
+      status: SESSION_STATUS[t.status] ?? "idle",
       folder: (t.cwd ?? "").split("/").pop(),
     };
   });
 }
 
+// A shell or server has no agent status; it shows as an agent at rest.
+const SESSION_STATUS = { working: "working", blocked: "blocked", error: "blocked", done: "done", idle: "idle" };
+
 // A section's folders; another machine's come under one row naming it, so no row inside has to.
+// A session comes right under the row of whoever started it, else last on its machine.
 function sectionRows({ machine, folders, sessions }, closedFolders, context) {
-  const rows = [...folders.flatMap((folder) => folderRows(folder, closedFolders.has(folder.owner.space.id), context)), ...sessions];
+  const drawn = folders.flatMap((folder) => folderRows(folder, closedFolders.has(folder.owner.space.id), context));
+  const startedBy = (row) => sessions.filter((session) => session.parent && session.parent === addressOf(row));
+  const withStarted = (row) => [row, ...startedBy(row).flatMap(withStarted)];
+  const shown = new Set([...drawn, ...sessions].map(addressOf));
+  const unplaced = sessions.filter((session) => !session.parent || !shown.has(session.parent));
+  const rows = [...drawn.flatMap(withStarted), ...unplaced.flatMap(withStarted)];
   return machine ? [{ kind: "machine", key: `machine:${machine}`, name: machine, stop: false }, ...rows] : rows;
+}
+
+function addressOf(row) {
+  if (row.kind === "agent") return row.agent.address;
+  if (row.kind === "session") return row.address;
+  return null;
 }
 
 // herdr nests a repository's linked worktrees in its main checkout's space, but only for a

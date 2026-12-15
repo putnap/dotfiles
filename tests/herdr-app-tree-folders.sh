@@ -10,9 +10,9 @@
 # the name a person gave its pane or tab, else by what it was first asked when it has no title of
 # its own, else by its terminal's title. A tab with no agent
 # (a script, plain shells) keeps a row by its name beside its checkout's agents, and so does the
-# lone tab of a folder's own space when other spaces' agents fill the folder. An agent's session
-# started with no tab (hc run, no parent) has a row last on its machine; a sub-agent, a shell and a
-# terminal Herdr already shows have none.
+# lone tab of a folder's own space when other spaces' agents fill the folder. Every live terminal
+# no tab shows (hc run: an agent, a sub-agent, a shell, a server) has a row right under whoever
+# started it, on any machine, else last on its machine; a finished one and one Herdr shows have none.
 # Runs the model in node with the "herdr" module stubbed by the spaces and panes below.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -63,6 +63,8 @@ globalThis.herdrState = {
     { address: "t21", state: "live", status: "error", parent: null, labels: {}, cwd: other, title: "Claude Code" },
     { address: "t22", state: "live", status: "working", parent: "t1", labels: {}, cwd: js },
     { address: "t23", state: "live", status: null, parent: null, labels: {}, cwd: js },
+    { address: "t25", name: "dev-server", state: "live", status: null, parent: "t22", labels: {}, cwd: js },
+    { address: "lab/t26", name: "lab-server", state: "live", status: null, parent: "lab/t6", labels: {}, cwd: js },
     { address: "t24", state: "exited", status: "done", parent: null, labels: {}, cwd: js },
     { address: "t1", state: "live", status: "working", parent: null, labels: { "herdr.space": "main", "herdr.tab": "t-main" }, cwd: refactor },
   ],
@@ -86,15 +88,16 @@ const git = { checkout: (_m, folder) => checkouts[folder] ?? null, pullRequest: 
 const { buildTree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
 const tree = buildTree(git, new Set(), { "lab/t6": "never shown", t3: "fix the sync" });
 const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind + " " + (r.space?.id ?? r.name));
-const want = ["folder main", "checkout main", "agent t1", "checkout Cleanup", "agent t3", "checkout review", "agent t5", "folder solo", "checkout tab 1", "agent t10", "session Claude Code", "machine lab", "folder lab", "agent lab/t6", "session eng-1-fix", "machine spare"];
+const want = ["folder main", "checkout main", "agent t1", "session t22", "session dev-server", "checkout Cleanup", "agent t3", "checkout review", "agent t5", "folder solo", "checkout tab 1", "agent t10", "session Claude Code", "session t23", "machine lab", "folder lab", "agent lab/t6", "session lab-server", "session eng-1-fix", "machine spare"];
 if (JSON.stringify(rows) !== JSON.stringify(want)) {
   console.error("FAIL: rows were", rows, "wanted", want);
   process.exit(1);
 }
 const session = tree.rows.find((r) => r.key === "session:lab/t20");
 const failed = tree.rows.find((r) => r.key === "session:t21");
-if (session.machine !== "lab" || session.terminal !== "t20" || session.folder !== "js-fix" || failed.machine !== null || failed.status !== "blocked") {
-  console.error("FAIL: the sessions without a tab were", session, failed, "wanted each with its machine, its address there and its folder, an error as blocked");
+const shell = tree.rows.find((r) => r.key === "session:t23");
+if (session.machine !== "lab" || session.terminal !== "t20" || session.folder !== "js-fix" || failed.machine !== null || failed.status !== "blocked" || shell.status !== "idle") {
+  console.error("FAIL: the sessions without a tab were", session, failed, shell, "wanted each with its machine, its address there and its folder, an error as blocked, a shell at rest");
   process.exit(1);
 }
 const reviewTarget = tree.rows.find((r) => r.key === "checkout:review").target;
