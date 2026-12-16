@@ -5,7 +5,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, exec, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, notify, checking, window } from "herdr";
 import { Git, ticketOf } from "./git.js";
-import { buildTree, nextStop, latestAttention } from "./model.js";
+import { buildTree, nextStop, latestAttention, shellStop } from "./model.js";
 import { spaceColor, publishSpaceColors } from "./colors.js";
 import { askAccounts, accountsShelf } from "./accounts.js";
 import { askCacheExpiries } from "./cache.js";
@@ -31,6 +31,7 @@ export default class Tree extends View {
     this.git = new Git();
     this.width = EXPANDED_WIDTH;
     this.cursor = null;
+    this.leftAgent = null;
     this.inboxOpen = true;
     this.closedFolders = new Set();
     this.cacheExpiries = {};
@@ -167,6 +168,15 @@ export default class Tree extends View {
     this.cursor = { key: row.key, pane: focused()?.pane, inbox: inboxOnly ? list : null };
   }
 
+  // Folders closed in the sidebar still have their shells: the key works on what is focused.
+  stepToShell() {
+    const stop = shellStop(buildTree(this.git, new Set(), this.firstPrompts).rows, this.leftAgent);
+    if (!stop) return;
+    this.leftAgent = agents().find((agent) => agent.pane === focused()?.pane)?.address ?? this.leftAgent;
+    if (stop.newTab) run("tab.new", stop.newTab);
+    else land({ target: stop });
+  }
+
   jumpToAttention() {
     const row = latestAttention(buildTree(this.git, this.closedFolders, this.firstPrompts));
     if (row) land(row);
@@ -174,7 +184,8 @@ export default class Tree extends View {
 }
 
 // What keys.json sends this mod: shift+up/down walk the tree and inbox, ctrl+shift+j/k the inbox
-// alone, as herdr's agent panel, and ctrl+shift+i goes to whoever most recently wants you.
+// alone, as herdr's agent panel, ctrl+shift+i goes to whoever most recently wants you, and the
+// keys mod's prefix sends shell: the focused checkout's terminal, and back.
 const TREE_COMMANDS = {
   toggle: (view) => view.toggle(),
   next: (view) => view.walk(1, false),
@@ -182,6 +193,7 @@ const TREE_COMMANDS = {
   "inbox-next": (view) => view.walk(1, true),
   "inbox-previous": (view) => view.walk(-1, true),
   attention: (view) => view.jumpToAttention(),
+  shell: (view) => view.stepToShell(),
   reviews: () => openReviews(),
   "open-page": () => openNewestPage(),
   "gcloud-sign-in": (view, cx) => view.signInToGcloud(cx),
@@ -223,7 +235,7 @@ function withPorts(row, view) {
 const ROW_VIEWS = {
   machine: (t, row) => machineRow(t, row),
   folder: (t, row, view) => folderRow(t, row, view),
-  agent: (t, row, view) => agentRow(t, withPorts(row, view), view.cacheExpiries[row.agent.address]),
+  agent: (t, row, view) => agentRow(t, row, view.cacheExpiries[row.agent.address]),
   checkout: (t, row, view) => checkoutRow(t, withPorts(row, view)),
   session: (t, row) => sessionRow(t, row),
 };
@@ -260,22 +272,19 @@ function folderRow(t, row, view) {
       .child(svg(`${ICONS}/${row.closed ? "chevron-right" : "chevron-down"}.svg`).size(12).text_color(t.dim)));
 }
 
-// t3code's thread row: its status icon in the folder tile's column, where the collapsed sidebar
-// draws it, then the title and its time over the checkout it works in.
+// An agent: its status in the folder tile's column, where the collapsed sidebar draws it, then
+// its title and its time. Its checkout's line above says the branch and the rest.
 function agentRow(t, row, cacheExpiresAt) {
   const { agent } = row;
   const recedes = agent.status === "idle" && !row.here;
-  return rowSurface(t, row, h_flex().py(5).px(INSET).gap(10).items_center())
+  return rowSurface(t, row, h_flex().h(28).px(INSET).gap(10).items_center())
     .child(agentIcon(t, row))
-    .child(v_flex().flex_1().min_w(0)
-      .child(h_flex().h(22).gap(8).items_center()
-        .child(div().id(`tree-title-${row.key}`).flex_1().min_w(0).truncate().text_size(TITLE_SIZE)
-          .text_color(recedes ? receded(t) : t.foreground)
-          .tooltip(`${agentTitle(agent)} · ${row.spaceName} › ${agent.tab_name}`)
-          .child(withoutTicket(agentTitle(agent), row.branch)))
-        .when(agent.pinned, (el) => el.child(svg(`${ICONS}/pin.svg`).size(11).flex_none().text_color(t.dim)))
-        .child(statusTime(t, agent, cacheExpiresAt)))
-      .child(metaLine(t, row)));
+    .child(div().id(`tree-title-${row.key}`).flex_1().min_w(0).truncate().text_size(TITLE_SIZE)
+      .text_color(recedes ? receded(t) : t.foreground)
+      .tooltip(`${agentTitle(agent)} · ${row.spaceName} › ${agent.tab_name}`)
+      .child(withoutTicket(agentTitle(agent), row.branch)))
+    .when(agent.pinned, (el) => el.child(svg(`${ICONS}/pin.svg`).size(11).flex_none().text_color(t.dim)))
+    .child(statusTime(t, agent, cacheExpiresAt));
 }
 
 function agentIcon(t, row) {
@@ -348,32 +357,36 @@ function newId() {
   return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 }
 
-// A checkout nobody's agent works in: a worktree space, or a folder a shell is in.
+// A checkout's line, over its agents: the branch icon in the folder tile's column, one name for
+// the work (its ticket, else its branch's last segment; its pull request's title on hover), and icons
+// whose colour says the state and whose hover says the detail: the pull request, uncommitted
+// changes, a globe when its servers listen on ports, and the way to its terminals.
 function checkoutRow(t, row) {
-  return card(t, row)
-    .child(h_flex().h(22).gap(8).items_center()
-      .child(div().flex_1().min_w(0).truncate().text_size(TITLE_SIZE)
-        .text_color(row.focused ? t.foreground : receded(t))
-        .child(row.name)))
-    .child(metaLine(t, row));
-}
-
-function card(t, row) {
-  // Titles line up with the folder's name, past its 16px tile.
-  return rowSurface(t, row, v_flex().py(5).pl(INSET + 16 + 10).pr(INSET).justify_center());
-}
-
-// The second line: one name for the work (its ticket, else its branch's last segment) and, on
-// the right, icons whose colour says the state and whose hover says the detail: the pull request,
-// uncommitted changes, and a globe when its servers listen on ports.
-function metaLine(t, row) {
-  return h_flex().h(18).gap(8).items_center().text_size(META_SIZE).text_color(t.dim)
-    .child(svg(`${ICONS}/${row.worktree ? "git-branch" : "branch"}.svg`).size(11).flex_none())
+  return rowSurface(t, row, h_flex().h(22).mt(12).px(INSET).gap(10).items_center().text_size(META_SIZE).text_color(t.dim))
+    .child(h_flex().w(16).flex_none().justify_center()
+      .child(svg(`${ICONS}/${row.worktree ? "git-branch" : "branch"}.svg`).size(12).text_color(lit(t, row.here))))
     .child(workName(t, row))
     .child(h_flex().flex_none().gap(1).mr(-4)
       .when(Boolean(row.pullRequest), (el) => el.child(pullRequestMark(t, row)))
       .when(Boolean(row.changes), (el) => el.child(changesMark(t, row)))
-      .when(row.ports.length > 0, (el) => el.child(portsMark(t, row))));
+      .when(row.ports.length > 0, (el) => el.child(portsMark(t, row)))
+      .child(shellMark(t, row)));
+}
+
+// The way to a real terminal from every checkout: lit while you are in one of the checkout's shells,
+// dim when it has none yet. A click steps to the next shell, or opens the first.
+function shellMark(t, row) {
+  const names = row.shells.map((shell) => shell.name).join(", ");
+  const color = row.here ? t.foreground : row.shells.length > 0 ? t.muted : t.dim;
+  return iconButton(t, `tree-shell-${row.key}`, row.shells.length > 0 ? `Terminal · ${names}` : "Open a terminal here")
+    .on_click((_e, cx) => { cx.stop_propagation(); openShell(row); })
+    .child(svg("mods/tree/terminal.svg").size(11).text_color(color));
+}
+
+function openShell(row) {
+  if (row.shells.length === 0) return run("tab.new", { space: row.spaceId, folder: row.top ?? undefined });
+  const at = row.shells.findIndex((shell) => shell.focused);
+  run("pane.focus", { pane: row.shells[(at + 1) % row.shells.length].pane });
 }
 
 // An icon's hit box: wider than the icon and lit on hover. Themes paint hover, selected and border
@@ -394,12 +407,13 @@ function textButton(t, id, tooltip) {
 // branch. Only the text takes the click; the space after it still lands on the row.
 function workName(t, row) {
   const line = h_flex().flex_1().min_w(0);
-  if (!row.branch) return line.child(div().truncate().child("no branch"));
+  if (!row.branch) return line.child(div().truncate().child(row.name));
   const issue = row.pullRequest?.issue;
   const name = (tooltip) => textButton(t, `tree-name-${row.key}`, tooltip).min_w(0).text_color(t.muted)
     .child(div().truncate().child(ticketOf(row.branch)));
-  if (issue) return line.child(name(`${row.branch} · open ${issue.id} in Linear`).on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(issue.url); }));
-  return line.child(name(`${row.branch} · click to copy`).on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(row.branch); }));
+  const facts = [row.pullRequest?.title, row.branch].filter(Boolean).join(" · ");
+  if (issue) return line.child(name(`${facts} · open ${issue.id} in Linear`).on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(issue.url); }));
+  return line.child(name(`${facts} · click to copy`).on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(row.branch); }));
 }
 
 // One icon in its state's colour, red while checks fail; it opens where the pull request is

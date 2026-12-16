@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# herdr-app's tree (mods/tree/model.js) groups spaces into one folder per repository: a space
-# whose shell cd'd from a worktree back into the main checkout nests in the main space's folder
-# with a row of its own, and a worktree space is drawn once, not under every main-checkout space.
-# Rows on the main checkout come first, before the main space's agent working in a worktree.
-# A worktree space's own row lands on its shell, not on whichever of its panes was last focused.
+# herdr-app's tree (mods/tree/model.js) groups spaces into one folder per repository and draws
+# every checkout the same way: one line for the checkout, then its agents as rows under it. A
+# worktree two spaces work in is one checkout, and the main checkout's comes first. Tabs and
+# shells are never rows: a checkout's line carries its shells, one a tab, by the tab's name, and
+# lands on the first. The walk stops on agents, and on a checkout only when it has none. The
+# shell key steps from an agent through its checkout's shells and back to the agent it left; a
+# checkout with no shell gets a new tab, and one with no agent goes round its shells.
 # A space on another machine is a folder of its own under a row naming that machine, even at the
 # same path as a local repository, and its agent in the inbox says which machine it is on. A
 # machine with no space yet still has its row, which is where one is opened from. An agent goes by
 # the name a person gave its pane or tab, else by what it was first asked when it has no title of
-# its own, else by its terminal's title. A tab with no agent
-# (a script, plain shells) keeps a row by its name beside its checkout's agents, and so does the
-# lone tab of a folder's own space when other spaces' agents fill the folder. Every live terminal
-# no tab shows (hc run: an agent, a sub-agent, a shell, a server) has a row right under whoever
-# started it, on any machine, else last on its machine; a finished one and one Herdr shows have none.
+# its own, else by its terminal's title. Every live terminal no tab shows (hc run: an agent, a
+# sub-agent, a shell, a server) has a row right under whoever started it, on any machine, else
+# last on its machine; a finished one and one Herdr shows have none.
 # Runs the model in node with the "herdr" module stubbed by the spaces and panes below.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -87,8 +87,13 @@ const checkouts = {
 const git = { checkout: (_m, folder) => checkouts[folder] ?? null, pullRequest: () => null };
 const { buildTree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
 const tree = buildTree(git, new Set(), { "lab/t6": "never shown", t3: "fix the sync" });
-const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind + " " + (r.space?.id ?? r.name));
-const want = ["folder main", "checkout main", "agent t1", "session t22", "session dev-server", "checkout Cleanup", "agent t3", "checkout review", "agent t5", "folder solo", "checkout tab 1", "agent t10", "session Claude Code", "session t23", "machine lab", "folder lab", "agent lab/t6", "session lab-server", "session eng-1-fix", "machine spare"];
+const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind === "checkout" ? "checkout " + r.key.split(":").pop() : r.kind + " " + (r.space?.id ?? r.name));
+const want = ["folder main", "checkout /p/js", "checkout /p/js-refactor", "agent t1", "session t22", "session dev-server", "agent t5", "checkout /p/js-unmakaronin", "agent t3", "checkout /p/js-review", "folder solo", "checkout /p/other", "agent t10", "session Claude Code", "session t23", "machine lab", "folder lab", "checkout /p/js", "agent lab/t6", "session lab-server", "session eng-1-fix", "machine spare"];
+const stops = tree.rows.filter((r) => r.kind === "checkout" && r.stop).map((r) => r.key);
+if (JSON.stringify(stops) !== JSON.stringify(["checkout::/p/js", "checkout::/p/js-review"])) {
+  console.error("FAIL: the walk stops on the checkouts", stops, "wanted only the ones with no agent");
+  process.exit(1);
+}
 if (JSON.stringify(rows) !== JSON.stringify(want)) {
   console.error("FAIL: rows were", rows, "wanted", want);
   process.exit(1);
@@ -100,14 +105,16 @@ if (session.machine !== "lab" || session.terminal !== "t20" || session.folder !=
   console.error("FAIL: the sessions without a tab were", session, failed, shell, "wanted each with its machine, its address there and its folder, an error as blocked, a shell at rest");
   process.exit(1);
 }
-const reviewTarget = tree.rows.find((r) => r.key === "checkout:review").target;
+const reviewTarget = tree.rows.find((r) => r.key === "checkout::/p/js-review").target;
 if (reviewTarget.pane !== "p4") {
   console.error("FAIL: the review worktree's row lands on", reviewTarget, "wanted its shell p4");
   process.exit(1);
 }
-const scriptTab = tree.rows.find((r) => r.key === "tab:t-script");
-if (scriptTab.target.pane !== "p7" || scriptTab.branch !== "refactor") {
-  console.error("FAIL: the script tab's row was", scriptTab, "wanted it to land on p7, on the refactor branch");
+const shellsOf = (key) => tree.rows.find((r) => r.key === key).shells.map((shell) => [shell.pane, shell.name]);
+const shells = [shellsOf("checkout::/p/js"), shellsOf("checkout::/p/js-refactor"), shellsOf("checkout::/p/js-unmakaronin")];
+const wantShells = [[["p0", "tab 1"], ["p2", "tab 1"]], [["p7", "Cleanup"]], []];
+if (JSON.stringify(shells) !== JSON.stringify(wantShells)) {
+  console.error("FAIL: the rows' shells were", JSON.stringify(shells), "wanted", JSON.stringify(wantShells));
   process.exit(1);
 }
 const inbox = tree.inbox.map((r) => [r.agent.address, r.machine]);
@@ -129,11 +136,24 @@ if (JSON.stringify(walked) !== JSON.stringify(["a", "c", "b"])) {
   console.error("FAIL: the walk went", walked, "wanted round to the top, round to the bottom, then the next row");
   process.exit(1);
 }
-// From a folder's own tab, whose header is lit along with its row, one press reaches the next row.
+// A shell lights its checkout's line, so one press from it reaches the agent under it.
 globalThis.herdrState.focused = { pane: "p9", space: "solo" };
 const fromOwnTab = nextStop(buildTree(git, new Set(), {}).rows, null, 1).key;
 if (fromOwnTab !== "agent:t10") {
-  console.error("FAIL: shift+down from the solo folder's own tab landed on", fromOwnTab, "wanted the next row, agent:t10");
+  console.error("FAIL: shift+down from the solo folder's own tab landed on", fromOwnTab, "wanted the agent under its checkout, agent:t10");
+  process.exit(1);
+}
+// The shell key: from an agent to its checkout's shell, from the last shell back to the agent it
+// left, and a new tab in the checkout's folder when it has no shell yet.
+const { shellStop } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
+const shellFrom = (pane, leftAgent) => {
+  globalThis.herdrState.focused = { pane, space: "main" };
+  return JSON.stringify(shellStop(buildTree(git, new Set(), {}).rows, leftAgent));
+};
+const steps = [shellFrom("p1", null), shellFrom("p7", "t5"), shellFrom("p7", null), shellFrom("p3", null), shellFrom("p0", null), shellFrom("p2", null)];
+const wantSteps = ['{"pane":"p7"}', '{"terminal":"t5"}', '{"terminal":"t1"}', '{"newTab":{"space":"wt","folder":"/p/js-unmakaronin"}}', '{"pane":"p2"}', '{"pane":"p0"}'];
+if (JSON.stringify(steps) !== JSON.stringify(wantSteps)) {
+  console.error("FAIL: the shell key went", steps, "wanted", wantSteps);
   process.exit(1);
 }
 console.log("ok herdr-app tree folders");

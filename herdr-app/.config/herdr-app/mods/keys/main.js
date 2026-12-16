@@ -84,7 +84,7 @@ const PREFIX_GROUPS = {
     f: ["fork into a pane", () => forkAgent("right")],
     F: ["fork into a tab", () => forkAgent("tab")],
     "<": ["rename the session", () => renameSession()],
-    t: ["past sessions", () => run("mod.open", { name: "atuin-threads" })],
+    t: ["its terminal, and back", () => run("tree.shell")],
   },
   Review: {
     r: ["hunk on/off", () => toggleHunk()],

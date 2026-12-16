@@ -8,7 +8,7 @@ const PULL_REQUEST_SECONDS = 180;
 export class Git {
   constructor() {
     this.checkouts = {}; // "machine:folder" -> { top, repo, linked, branch, changes, drift } | null outside git
-    this.pullRequests = {}; // "machine:top" -> { number, state, url, issue } | null without one
+    this.pullRequests = {}; // "machine:top" -> { number, title, state, url, issue } | null without one
     this.askedAt = {};
   }
 
@@ -103,13 +103,14 @@ const LINEAR_REVIEW = /https:\/\/linear\.app\/[\w-]+\/review\/[\w-]+/;
 
 async function askPullRequest(machine, top) {
   try {
-    const r = await exec("gh", ["pr", "view", "--json", "number,state,isDraft,url,body,comments,statusCheckRollup"], { cwd: top, on: machine });
+    const r = await exec("gh", ["pr", "view", "--json", "number,title,state,isDraft,url,body,comments,statusCheckRollup"], { cwd: top, on: machine });
     if (r.code !== 0) return null;
     const pr = JSON.parse(r.stdout);
     const text = [pr.body ?? "", ...(pr.comments ?? []).map((c) => c.body ?? "")].join(" ");
     const issue = text.match(LINEAR_ISSUE);
     return {
       number: pr.number,
+      title: pr.title,
       state: pr.state !== "OPEN" ? pr.state.toLowerCase() : pr.isDraft ? "draft" : "open",
       url: pr.url,
       review: text.match(LINEAR_REVIEW)?.[0] ?? null,

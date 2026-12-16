@@ -1,11 +1,9 @@
 // The sidebar's rows, drawn and walked in one order, as t3code's project folders: each space a
-// folder, a repository's worktree spaces inside its main checkout's. In a folder, its agents, each
-// with its checkout's branch, pull request and changes; a checkout with no agent (a worktree space,
-// or other checkout a pane is in) gets one row of its own, and so does each tab with no agent, so
-// no terminal is ever without a row to reach it by. Below, the inbox: pinned agents, then
-// blocked and done ones, newest first. Another machine's folders come last, under a row naming
-// it; in the inbox, where machines mix, its agents say it themselves. A terminal no tab shows
-// comes right under whoever started it, else last on its machine.
+// folder, a repository's worktree spaces inside its main checkout's. In a folder, one line per
+// checkout, as Paseo's and Orca's workspaces, with its agents as rows under it. Tabs and shells
+// are never rows; a checkout's line carries its shells instead. Below, the inbox: pinned agents, then blocked and done ones, newest first.
+// Another machine's folders come last, under a row naming it; in the inbox, where machines mix,
+// its agents say it themselves. A terminal no tab shows comes right under whoever started it, else last on its machine.
 import { spaces, panes, agents, focused, machines, terminals } from "herdr";
 import { ticketOf } from "./git.js";
 
@@ -35,8 +33,7 @@ export function buildTree(git, closedFolders, firstPrompts) {
   });
 
   const nameOf = Object.fromEntries(trees.map((tree) => [tree.space.id, tree.space.name]));
-  const tabsWithAgent = new Set(allPanes.filter((p) => agentOfPane[p.pane]).map((p) => p.tab));
-  const context = { here, agentOfPane, tabsWithAgent, spaceOfTab, git, nameOf };
+  const context = { here, agentOfPane, spaceOfTab, git, nameOf };
   const folders = projectFolders(trees);
   return {
     rows: machineSections(folders, sessionsWithoutTab()).flatMap((section) => sectionRows(section, closedFolders, context)),
@@ -79,6 +76,19 @@ export function nextStop(list, cursor, step) {
 function focusedIndex(list) {
   const stop = list.findIndex((r) => r.here && r.stop);
   return stop !== -1 ? stop : list.findIndex((r) => r.here);
+}
+
+// Where the shell key goes from the focused checkout: from an agent to its first shell, from a
+// shell to the next, and from the last back to the agent it left (`leftAgent`, an address).
+// { newTab } when the checkout has no shell yet; null outside every checkout.
+export function shellStop(rows, leftAgent) {
+  const row = rows.find((r) => r.kind === "checkout" && (r.here || r.agents.some((agent) => agent.focused)));
+  if (!row) return null;
+  const next = row.shells[row.shells.findIndex((shell) => shell.focused) + 1];
+  if (next) return { pane: next.pane };
+  if (!row.here) return { newTab: { space: row.spaceId, folder: row.top ?? undefined } };
+  const back = row.agents.find((agent) => agent.address === leftAgent) ?? row.agents[0];
+  return back ? { terminal: back.address } : { pane: row.shells[0].pane };
 }
 
 // herdr's attention.jump: the agent that most recently came to need you, blocked or done.
@@ -169,16 +179,8 @@ function repoOf(tree) {
 
 // A closed folder hides its rows, says how many agents it hides and the most urgent one's
 // status, and is itself the stop; so is an open folder with nothing in it.
-// Inside, the main checkout's rows come first, then the worktrees'.
 function folderRows({ owner, worktrees }, closed, context) {
-  const onMain = worktrees.filter((tree) => !tree.checkout?.linked);
-  const onWorktrees = worktrees.filter((tree) => tree.checkout?.linked);
-  const inside = [
-    ...homeEntries(owner, true, context),
-    ...onMain.flatMap((tree) => spaceEntries(tree, false, context)),
-    ...groupEntries(owner, context),
-    ...onWorktrees.flatMap((tree) => spaceEntries(tree, false, context)),
-  ];
+  const inside = folderPlaces(owner, worktrees).flatMap((place) => placeRows(place, context));
   const hiddenAgents = closed ? inside.filter((r) => r.kind === "agent").map((r) => r.agent) : [];
   const header = {
     kind: "folder", key: `space:${owner.space.id}`, space: owner.space,
@@ -193,56 +195,67 @@ function folderRows({ owner, worktrees }, closed, context) {
   return [header, ...(closed ? [] : inside)];
 }
 
-// A space's agents, its own checkout's first, then each other checkout's; a checkout without
-// agents is a row itself.
-function spaceEntries(tree, ownsFolder, context) {
-  return [...homeEntries(tree, ownsFolder, context), ...groupEntries(tree, context)];
-}
-
-function homeEntries(tree, ownsFolder, context) {
-  const home = checkoutEntries(tree.home, tree.checkout, context);
-  if (home.length > 0) return home;
-  // The folder's header only folds it, so the owner's lone tab of shells needs its own row.
-  if (ownsFolder) return tabRows(tree.home, tree.checkout, context);
-  // Selecting the space would land on its last-focused pane, often an agent's row further down.
-  const target = tree.home.length > 0 ? { pane: shellOf(tree.home).pane } : { space: tree.space.id };
-  return [checkoutRow(`checkout:${tree.space.id}`, worktreeName(tree), tree.checkout, tree.space, tree.home, target, context)];
-}
-
-function groupEntries(tree, context) {
-  return tree.groups.flatMap((group) => {
-    const rows = checkoutEntries(group.panes, group.checkout, context);
-    if (rows.length > 0) return rows;
-    return [checkoutRow(`checkout:${tree.space.id}:${group.top}`, group.top.split("/").pop(), group.checkout, tree.space, group.panes, { pane: shellOf(group.panes).pane }, context)];
+// Every checkout the folder's spaces are in, each once: a worktree two spaces work in is one
+// piece of work. The main checkout's comes first, then each worktree's.
+function folderPlaces(owner, worktrees) {
+  const onMain = worktrees.filter((tree) => !tree.checkout?.linked);
+  const onWorktrees = worktrees.filter((tree) => tree.checkout?.linked);
+  const found = [homePlace(owner), ...onMain.flatMap(spacePlaces), ...groupPlaces(owner), ...onWorktrees.flatMap(spacePlaces)];
+  const keys = [...new Set(found.map((place) => place.key))];
+  return keys.map((key) => {
+    const parts = found.filter((place) => place.key === key);
+    return { ...parts[0], panes: parts.flatMap((place) => place.panes) };
   });
 }
 
-function shellOf(list) {
-  return list.find((p) => !p.status) ?? list[0];
+function spacePlaces(tree) {
+  return [homePlace(tree), ...groupPlaces(tree)];
 }
 
-// A lone tab of shells needs no row here: its caller gives the checkout one.
-function checkoutEntries(list, checkout, context) {
-  const ofAgents = agentRows(list, checkout, context);
-  const ofTabs = tabRows(list, checkout, context);
-  return ofAgents.length === 0 && ofTabs.length === 1 ? [] : [...ofAgents, ...ofTabs];
+function homePlace(tree) {
+  return { key: placeKey(tree, tree.checkout), checkout: tree.checkout, space: tree.space, panes: tree.home };
 }
 
-function agentRows(list, checkout, { here, agentOfPane, git, nameOf }) {
-  return list.filter((p) => agentOfPane[p.pane]).map((p) => {
-    const agent = agentOfPane[p.pane];
-    return { kind: "agent", key: `agent:${agent.address}`, stop: true, agent, spaceName: nameOf[agent.space], ...checkoutFacts(checkout, agent.space, git), here: agent.pane === here?.pane, target: { terminal: agent.address } };
-  });
+function groupPlaces(tree) {
+  return tree.groups.map((group) => ({ key: placeKey(tree, group.checkout), checkout: group.checkout, space: tree.space, panes: group.panes }));
 }
 
-// A tab with no agent in it (a script running, plain shells) is a row by the tab's name: an
-// agent's row is the way to its tab, and without one the tab would have none.
-function tabRows(list, checkout, context) {
-  const shells = list.filter((p) => !context.tabsWithAgent.has(p.tab));
-  return [...new Set(shells.map((p) => p.tab))].map((tab) => {
-    const inTab = shells.filter((p) => p.tab === tab);
-    const space = context.spaceOfTab[tab];
-    return checkoutRow(`tab:${tab}`, tabName(space, tab), checkout, space, inTab, { pane: inTab[0].pane }, context);
+// A space outside git is a place of its own.
+function placeKey(tree, checkout) {
+  return checkout ? `checkout:${tree.space.machine ?? ""}:${checkout.top}` : `checkout:space:${tree.space.id}`;
+}
+
+// A checkout is one line that says its branch, pull request and changes and leads to its shells,
+// with its agents as rows under it. Tabs and shells are never rows. The walk stops on agents,
+// and on a checkout only when it has none.
+function placeRows(place, context) {
+  const agentsHere = place.panes.map((p) => context.agentOfPane[p.pane]).filter(Boolean);
+  return [checkoutRow(place, agentsHere, context), ...agentsHere.map((agent) => agentRow(agent, place, context))];
+}
+
+function agentRow(agent, place, { here, nameOf }) {
+  return { kind: "agent", key: `agent:${agent.address}`, stop: true, agent, spaceName: nameOf[agent.space], branch: place.checkout?.branch ?? null, here: agent.pane === here?.pane, target: { terminal: agent.address } };
+}
+
+// The line lands on its first shell, else its first agent, else the space it was made as.
+function checkoutRow(place, agentsHere, context) {
+  const shells = shellsOf(place, context);
+  const target = shells[0] ? { pane: shells[0].pane } : agentsHere[0] ? { terminal: agentsHere[0].address } : { space: place.space.id };
+  return {
+    kind: "checkout", key: place.key, stop: agentsHere.length === 0, name: place.space.name,
+    ...checkoutFacts(place.checkout, place.space.id, context.git), spaceId: place.space.id, shells,
+    agents: agentsHere.map((agent) => ({ address: agent.address, focused: agent.pane === context.here?.pane })),
+    here: shells.some((shell) => shell.focused),
+    target,
+  };
+}
+
+// The checkout's terminals with no agent in them, one a tab, by the tab's name.
+function shellsOf(place, { here, agentOfPane, spaceOfTab }) {
+  const plain = place.panes.filter((p) => !agentOfPane[p.pane]);
+  return [...new Set(plain.map((p) => p.tab))].map((tab) => {
+    const inTab = plain.filter((p) => p.tab === tab);
+    return { pane: inTab[0].pane, name: tabName(spaceOfTab[tab], tab), focused: inTab.some((p) => p.pane === here?.pane) };
   });
 }
 
@@ -253,16 +266,7 @@ function tabName(space, tab) {
   return /^\d+$/.test(name) ? `tab ${name}` : name;
 }
 
-function checkoutRow(key, name, checkout, space, list, target, { here, git }) {
-  return {
-    kind: "checkout", key, stop: true, name, ...checkoutFacts(checkout, space.id, git),
-    here: list.some((p) => p.pane === here?.pane && !p.status),
-    focused: list.some((p) => p.pane === here?.pane),
-    target,
-  };
-}
-
-// What a row's second line says: the branch, whether it's a linked worktree, its pull request
+// What a checkout's line says: the branch, whether it's a linked worktree, its pull request
 // (with the Linear issue it links) and its uncommitted changes.
 function checkoutFacts(checkout, spaceId, git) {
   const machine = machineOfSpace(spaceId);
@@ -279,11 +283,6 @@ function checkoutFacts(checkout, spaceId, git) {
 // The machine a space lives on; null for this computer.
 function machineOfSpace(spaceId) {
   return spaces().find((s) => s.id === spaceId)?.machine ?? null;
-}
-
-// A worktree space is named by its ticket: "ENG-4818" says more than its folder's name.
-function worktreeName(tree) {
-  return ticketOf(tree.checkout?.branch) || tree.space.name;
 }
 
 const URGENCY = ["blocked", "working", "done"];
