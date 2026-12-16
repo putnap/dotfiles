@@ -95,6 +95,7 @@ const PREFIX_GROUPS = {
     h: ["GitHub dashboard", () => toolPopup(["gh-dash"])],
     i: ["pull request", () => openPullRequest()],
     I: ["Linear issue", () => openIssue()],
+    a: ["artifacts", () => artifactPicker()],
   },
   App: {
     "ctrl-s": ["settings", () => run("app.settings")],
@@ -442,6 +443,12 @@ async function worktreePicker() {
   const size = await windowSize();
   const argv = ["bash", `${appHome()}/mods/git-worktree/pick.sh`, focusedMachine() ?? "", focused()?.cwd ?? ""];
   popup(argv, fit(size.width, PICKER.width), fit(size.height, PICKER.height));
+}
+
+// The agents' pages, to open one in the browser.
+async function artifactPicker() {
+  const size = await windowSize();
+  popup(["bash", `${appHome()}/mods/keys/artifacts.sh`], fit(size.width, PICKER.width), fit(size.height, PICKER.height));
 }
 
 // A share of the window's side in px, between min and max, and never past the window. Unknown
