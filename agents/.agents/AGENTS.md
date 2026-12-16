@@ -113,7 +113,7 @@ In a repository that uses worktrees, its main checkout stays on its default bran
 
 ## Long-running processes
 
-Start a dev server, watcher or tunnel in its own herdr terminal with `hc run --bg --name <what> --cwd <dir> -- <command>`. Never use `run_in_background`, `&` or `nohup` for them. The user can't see those, and they die with your session. The terminal shows under your tab in the user's sidebar. Read its output with `hc read <name>`, stop it with `hc kill <name>`, and tell the user its name and URL. Where `hc` is missing, run it in the background and say where it runs.
+Start a dev server, watcher or tunnel in its own herdr terminal with `hc run --bg --name <what> --cwd <dir> -- <command>`. Never use `run_in_background`, `&` or `nohup` for them. The user can't see those, and they die with your session. Read its output with `hc read <name>`, stop it with `hc kill <name>`, and tell the user its name and URL. Where `hc` is missing, run it in the background and say where it runs.
 
 ## Instruct shorthand
 

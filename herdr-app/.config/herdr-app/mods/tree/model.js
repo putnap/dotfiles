@@ -3,7 +3,7 @@
 // checkout, as Paseo's and Orca's workspaces, with its agents as rows under it. Tabs and shells
 // are never rows; a checkout's line carries its shells instead. Below, the inbox: pinned agents, then blocked and done ones, newest first.
 // Another machine's folders come last, under a row naming it; in the inbox, where machines mix,
-// its agents say it themselves. A terminal no tab shows comes right under whoever started it, else last on its machine.
+// its agents say it themselves. An agent no tab shows comes right under whoever started it, else last on its machine.
 import { spaces, panes, agents, focused, machines, terminals } from "herdr";
 import { ticketOf } from "./git.js";
 
@@ -114,24 +114,22 @@ function machineSections(folders, sessions) {
   }));
 }
 
-// Every live terminal no tab shows gets a row, so what an agent starts with `hc run` is where it
-// told you it is; a click gives it a space (Herdr labels the terminals it shows).
+// Every live agent session no tab shows gets a row, even one another agent started with `hc run`;
+// a helper shell or server has none. A click gives it a space (Herdr labels the terminals it shows).
 function sessionsWithoutTab() {
-  const strays = terminals().filter((t) => t.state === "live" && !t.labels?.["herdr.tab"]);
+  const strays = terminals().filter((t) => t.state === "live" && t.status && !t.labels?.["herdr.tab"]);
   return strays.map((t) => {
     const [terminal, machine = null] = t.address.split("/").reverse();
     return {
       kind: "session", key: `session:${t.address}`, stop: false, machine, terminal,
       address: t.address, parent: t.parent ?? null,
       name: t.name || t.title || t.address,
-      status: SESSION_STATUS[t.status] ?? "idle",
+      status: t.status === "error" ? "blocked" : t.status,
       folder: (t.cwd ?? "").split("/").pop(),
     };
   });
 }
 
-// A shell or server has no agent status; it shows as an agent at rest.
-const SESSION_STATUS = { working: "working", blocked: "blocked", error: "blocked", done: "done", idle: "idle" };
 
 // A section's folders; another machine's come under one row naming it, so no row inside has to.
 // A session comes right under the row of whoever started it, else last on its machine.
