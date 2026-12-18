@@ -11,6 +11,7 @@ main() {
   [[ -n $target ]] || exit 0
   folder=$(existing_folder "$target")
   is_main_checkout "$folder" || exit 0
+  ! is_edited_on_main "$folder" || exit 0
   uses_worktrees "$folder" || exit 0
   ! git -C "$folder" check-ignore -q "$target" || exit 0
   refuse "$(git -C "$folder" rev-parse --show-toplevel)"
@@ -42,6 +43,16 @@ is_main_checkout() {
   own=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
   shared=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)
   [[ $own == "$shared" ]]
+}
+
+# Repositories worked on in their main checkout anyway: what is changed there is what runs, so it
+# can be tried at once.
+EDITED_ON_MAIN=("$HOME/dotfiles")
+
+is_edited_on_main() {
+  local top
+  top=$(git -C "$1" rev-parse --show-toplevel)
+  [[ " ${EDITED_ON_MAIN[*]} " == *" $top "* ]]
 }
 
 uses_worktrees() {
