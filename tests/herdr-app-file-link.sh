@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # herdr-app's link handler (mods/open-in-nvim/link.js): cmd+click on a file path opens it in the
-# Neovim running in the same tab, at its line, on this Mac and on another machine alike. Herdr
-# gives no path for another machine's link, so the clicked text is read from its terminal's folder.
+# Neovim running in the same tab, at its line, on this Mac and on another machine alike; a tab
+# without Neovim gets one floating over it, to glance at. Herdr gives no path for another
+# machine's link, so the clicked text is read from its terminal's folder.
 # Runs link.js in node with "herdr" stubbed; the machine is a second home folder, Neovim is real.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -30,14 +31,23 @@ done
 cat > "$scratch/herdr.mjs" <<STUB
 import { spawnSync } from "node:child_process";
 export const focused = [];
+export const peeks = [];
+export const started = [];
 export const home = () => "$scratch/mac";
 export const panes = () => [
   { tab: "tab-mac", pane: "p-mac", terminal: "t-mac", program: { key: "nvim" } },
   { tab: "tab-box", pane: "p-box", terminal: "t-box", program: { key: "nvim" } },
 ];
-export const run = (name, args) => { if (name === "pane.focus") focused.push(args.pane); };
+export const run = (name, args) => {
+  if (name === "pane.focus") focused.push(args.pane);
+  if (name === "terminal.peek") peeks.push(args.terminal);
+};
 export const notify = () => {};
-export const hc = async () => ({ code: 0, stdout: '{"machines":[]}', stderr: "" });
+export const hc = async (args) => {
+  if (args[0] !== "run") return { code: 0, stdout: '{"machines":[]}', stderr: "" };
+  started.push(args);
+  return { code: 0, stdout: '{"address":"t9"}', stderr: "" };
+};
 // Machine devbox is the home folder box/.
 export const exec = async (command, args, options = {}) => {
   const HOME = options.on === "devbox" ? "$scratch/box" : "$scratch/mac";
@@ -52,7 +62,7 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 registerHooks({ resolve: (s, c, n) => s === "herdr" ? { url: "file://$scratch/herdr.mjs", shortCircuit: true } : n(s, c) });
 const { handleLink } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/open-in-nvim/link.js");
-const { focused } = await import("herdr");
+const { focused, peeks, started } = await import("herdr");
 const onBox = (raw) => handleLink({ link: { kind: "file", raw, path: null }, source: { machine: "devbox", cwd: "$scratch/box/repo", tab: "tab-box", terminal: "t-other" } });
 const shown = (socket) => execFileSync("nvim", ["--server", socket, "--remote-expr", "expand('%:p') .. ':' .. line('.')"], { encoding: "utf8" });
 
@@ -68,6 +78,16 @@ assert.equal(await onBox("src/none.js:1"), "pass", "a path the machine lacks is 
 const local = await handleLink({ link: { kind: "file", raw: "proj/a.txt:2", path: "$scratch/mac/proj/a.txt" }, source: { machine: null, cwd: "$scratch/mac", tab: "tab-mac", terminal: "t-other" } });
 assert.equal(local, "handled");
 assert.equal(shown("$mac_socket"), "$scratch/mac/proj/a.txt:2", "this Mac's path opens in its own Neovim");
+
+const glance = ["+nnoremap <buffer> q <cmd>qa<cr>"];
+const bare = await handleLink({ link: { kind: "file", raw: "proj/a.txt:2:4", path: "$scratch/mac/proj/a.txt" }, source: { machine: null, cwd: "$scratch/mac", tab: "tab-bare", terminal: "t-agent" } });
+assert.equal(bare, "handled");
+assert.deepEqual(started.at(-1), ["run", "--bg", "--json", "--no-parent", "--rm", "--", "nvim", "+call cursor(2, 4)", ...glance, "$scratch/mac/proj/a.txt"], "a tab without Neovim starts one at the line, q to close");
+assert.deepEqual(peeks, ["t9"], "it floats over the tab");
+
+const bareBox = await handleLink({ link: { kind: "file", raw: "src/app.js:3", path: null }, source: { machine: "devbox", cwd: "$scratch/box/repo", tab: "tab-bare", terminal: "t-agent" } });
+assert.equal(bareBox, "handled");
+assert.deepEqual(started.at(-1), ["run", "--bg", "--json", "--no-parent", "--rm", "--on", "devbox", "--", "nvim", "+call cursor(3, 1)", ...glance, "$scratch/box/repo/src/app.js"], "another machine's file floats from that machine");
 console.log("ok herdr-app file link");
 TEST
 node "$scratch/test.mjs"

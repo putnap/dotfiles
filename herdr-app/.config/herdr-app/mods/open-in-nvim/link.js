@@ -1,5 +1,6 @@
 // Ctrl/Cmd-click on a file path (src/app.rs:42:7) opens it in the Neovim already running in the
-// same tab, at that line and column, and focuses its pane. With no Neovim there, Herdr opens it.
+// same tab, at that line and column, and focuses its pane. With no Neovim there, one floats over
+// the tab to glance at: q closes it, the float's "keep" makes it a tab.
 // A page under ~/artifacts clicked in another machine's terminal opens this Mac's copy.
 import { exec, hc, home, notify, panes, run } from "herdr";
 
@@ -15,10 +16,11 @@ const NOT_TEXT = /\.(png|jpe?g|gif|webp|pdf|ico|zip|gz)$/i;
 export async function handleLink({ link, source }) {
   const page = source.machine && link.kind === "file" ? link.raw.match(ARTIFACT)?.[1] : null;
   if (page) return openArtifact(page, source.machine);
-  const nvim = nvimInTab(source.tab);
   const path = link.kind === "file" ? filePath(link, source) : null;
-  if (!nvim || !path || NOT_TEXT.test(path)) return "pass";
+  if (!path || NOT_TEXT.test(path)) return "pass";
   if (!(await isFile(path, source.machine))) return "pass";
+  const nvim = nvimInTab(source.tab);
+  if (!nvim) return peekNvim(path, position(link.raw), source.machine);
   const opened = await openInNvim(nvim.terminal, path, position(link.raw), source.machine);
   if (!opened) return "pass";
   run("pane.focus", { pane: nvim.pane });
@@ -52,6 +54,16 @@ async function sshNameOf(machine) {
 
 function nvimInTab(tab) {
   return panes().find((p) => p.tab === tab && p.program?.key === "nvim");
+}
+
+// Its terminal goes once Neovim quits (--rm), so a glance leaves nothing running.
+async function peekNvim(path, { line, column }, machine) {
+  const on = machine ? ["--on", machine] : [];
+  const argv = ["nvim", `+call cursor(${line}, ${column})`, "+nnoremap <buffer> q <cmd>qa<cr>", path];
+  const started = await hc(["run", "--bg", "--json", "--no-parent", "--rm", ...on, "--", ...argv]);
+  if (started.code !== 0) return "pass";
+  run("terminal.peek", { terminal: JSON.parse(started.stdout).address });
+  return "handled";
 }
 
 // Herdr resolves only this machine's paths. Another machine's is the clicked text, without its
