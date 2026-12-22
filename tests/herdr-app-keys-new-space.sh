@@ -99,6 +99,7 @@ assert.deepEqual(state.hc.at(-1), ["run", "--bg", "--json", "--on", "lab", "--cw
 state.focused = { space: "local", cwd: "/repo" };
 await command("lazygit");
 assert.deepEqual(state.hc.at(-1), ["run", "--bg", "--json", "--cwd", "/repo", "--", "lazygit"], "from here: here, in the folder");
+assert.ok(!state.ran.some(([name]) => name === "pane.focus"), "a popup takes the keyboard itself: pane.focus can't reach it");
 // prefix+i asks gh where the focused terminal is: a lab space's pull request on the lab.
 state.focused = { space: "remote", cwd: "/lab/repo" };
 await command("press:i");

@@ -17,7 +17,9 @@ import { spawnSync } from "node:child_process";
 export const opened = [], notices = [], copies = [];
 export const home = () => "$scratch/mac";
 export const panes = () => [];
+export const terminals = () => [];
 export const run = () => {};
+export const openOverlay = () => {};
 export const notify = (notice) => { notices.push(notice.title); };
 export const hc = async () => ({ code: 0, stderr: "", stdout: JSON.stringify({ machines: [
   { name: "devbox", target: "devbox", via: false }, { name: "lab", target: "fly ssh", via: true }] }) });

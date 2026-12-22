@@ -2,7 +2,7 @@
 // same tab, at that line and column, and focuses its pane. With no Neovim there, one floats over
 // the tab to glance at: q closes it, the float's "keep" makes it a tab.
 // A page under ~/artifacts clicked in another machine's terminal opens this Mac's copy.
-import { exec, hc, home, notify, panes, run } from "herdr";
+import { exec, hc, home, notify, openOverlay, panes, run, terminals } from "herdr";
 
 // A page in a home's ~/artifacts, as an agent prints it: "~/artifacts/js/plan.html" or the full path.
 // The click brings the sentence's closing punctuation along ("plan.html."), which is no part of it.
@@ -56,14 +56,34 @@ function nvimInTab(tab) {
   return panes().find((p) => p.tab === tab && p.program?.key === "nvim");
 }
 
-// Its terminal goes once Neovim quits (--rm), so a glance leaves nothing running.
+// Its terminal goes once Neovim quits (--rm).
 async function peekNvim(path, { line, column }, machine) {
   const on = machine ? ["--on", machine] : [];
   const argv = ["nvim", `+call cursor(${line}, ${column})`, "+nnoremap <buffer> q <cmd>qa<cr>", path];
   const started = await hc(["run", "--bg", "--json", "--no-parent", "--rm", ...on, "--", ...argv]);
   if (started.code !== 0) return "pass";
-  run("terminal.peek", { terminal: JSON.parse(started.stdout).address });
+  const { address } = JSON.parse(started.stdout);
+  await untilHerdrKnows(address);
+  openOverlay({ kind: "dialog", width: 0.8, height: 0.8, layout: peekLayout(address) });
   return "handled";
+}
+
+// Herdr's own peek (terminal.peek) with the popup mod, which ends Neovim when the float is
+// dismissed rather than quit. The peek mod is Herdr's bar with "keep" and close.
+function peekLayout(terminal) {
+  return { type: "column", children: [
+    { type: "block", size: { px: 0 }, content: { mod: "popup", props: { terminal } } },
+    { type: "block", size: { px: 34 }, content: { mod: "peek", props: { terminal } } },
+    { type: "block", content: { terminal } },
+  ] };
+}
+
+// Herdr learns of a terminal hc started a moment after hc returns, longer on another machine, and
+// a peek before then fails; each hc get is a short wait for it.
+const MOST_WAITS = 50;
+
+async function untilHerdrKnows(address) {
+  for (let waits = 0; waits < MOST_WAITS && !terminals().some((t) => t.address === address); waits++) await hc(["get", address, "--json"]);
 }
 
 // Herdr resolves only this machine's paths. Another machine's is the clicked text, without its

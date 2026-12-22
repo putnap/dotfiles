@@ -38,9 +38,15 @@ export const panes = () => [
   { tab: "tab-mac", pane: "p-mac", terminal: "t-mac", program: { key: "nvim" } },
   { tab: "tab-box", pane: "p-box", terminal: "t-box", program: { key: "nvim" } },
 ];
+// Herdr learns of the terminal hc started on its third look.
+let looks = 0;
+export const terminals = () => (++looks > 2 ? [{ address: "t9" }] : []);
 export const run = (name, args) => {
   if (name === "pane.focus") focused.push(args.pane);
-  if (name === "terminal.peek") peeks.push(args.terminal);
+};
+export const openOverlay = ({ layout }) => {
+  const shown = layout.children.map(({ content }) => (content.mod ?? "terminal") + " " + (content.terminal ?? content.props.terminal));
+  peeks.push(looks > 2 ? shown : "before Herdr knew it");
 };
 export const notify = () => {};
 export const hc = async (args) => {
@@ -83,7 +89,7 @@ const glance = ["+nnoremap <buffer> q <cmd>qa<cr>"];
 const bare = await handleLink({ link: { kind: "file", raw: "proj/a.txt:2:4", path: "$scratch/mac/proj/a.txt" }, source: { machine: null, cwd: "$scratch/mac", tab: "tab-bare", terminal: "t-agent" } });
 assert.equal(bare, "handled");
 assert.deepEqual(started.at(-1), ["run", "--bg", "--json", "--no-parent", "--rm", "--", "nvim", "+call cursor(2, 4)", ...glance, "$scratch/mac/proj/a.txt"], "a tab without Neovim starts one at the line, q to close");
-assert.deepEqual(peeks, ["t9"], "it floats over the tab");
+assert.deepEqual(peeks, [["popup t9", "peek t9", "terminal t9"]], "it floats over the tab, once Herdr knows its terminal, and ends when dismissed");
 
 const bareBox = await handleLink({ link: { kind: "file", raw: "src/app.js:3", path: null }, source: { machine: "devbox", cwd: "$scratch/box/repo", tab: "tab-bare", terminal: "t-agent" } });
 assert.equal(bareBox, "handled");

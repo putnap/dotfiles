@@ -415,14 +415,22 @@ function popup(argv, width, height) {
   return openPopup(folderArgs(folderHere()), argv, width, height);
 }
 
-// herdr's popup commands: a terminal over the window that closes when its program exits.
+// herdr's popup commands: a terminal over the window that closes when its program exits. A dialog
+// takes the keyboard itself; pane.focus can't reach a terminal in one ("no such pane").
 async function openPopup(where, argv, width = 0.9, height = 0.9) {
   const started = await hc(["run", "--bg", "--json", ...where, "--", ...argv]);
   if (started.code !== 0) return notify({ title: `${argv[0]} didn't start`, body: started.stderr, level: "error" });
   const { address } = JSON.parse(started.stdout);
-  openOverlay({ kind: "dialog", width, height, layout: { type: "block", content: { terminal: address } } });
-  run("pane.focus", { terminal: address });
+  openOverlay({ kind: "dialog", width, height, layout: popupLayout(address) });
   return address;
+}
+
+// The popup mod ends the terminal when the popup is dismissed, by a click beside it say.
+function popupLayout(terminal) {
+  return { type: "column", children: [
+    { type: "block", size: { px: 0 }, content: { mod: "popup", props: { terminal } } },
+    { type: "block", content: { terminal } },
+  ] };
 }
 
 // The focused terminal's folder when it is on this computer: a popup runs here, where another
