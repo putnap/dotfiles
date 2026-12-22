@@ -2,8 +2,9 @@
 #
 # Sets up a Mac from these dotfiles, from nothing: Command Line Tools, Nix, this repo, the
 # nix-darwin system, Stow, and the sign-ins only a human can do; on papulab its proxy, on the
-# main Mac the way to papulab. On Linux (the dev box: no Nix, no root) it asks nothing: this
-# repo, the shell's tools through mise, and the packages that work there, linked. On a new Mac:
+# main Mac the way to papulab. On Linux (the dev box, the Pi: no Nix) it asks nothing: zsh and Stow
+# through apt when missing (the only step that needs root), this repo, the shell's tools through mise,
+# and the packages that work there, linked. On a new Mac:
 #   curl -fsSL https://raw.githubusercontent.com/putnap/dotfiles/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
 # On Linux:
 #   curl -fsSL https://raw.githubusercontent.com/putnap/dotfiles/main/install.sh | bash
@@ -547,15 +548,15 @@ stage "Ovis (the main Mac)" install_ovis
 }
 
 set_up_linux() {
-TOTAL_STAGES=3
+TOTAL_STAGES=4
 with_linux_tools_path
 
 banner "Set up this Linux machine from dotfiles"
 check "git" "Install git first." command -v git
 check "curl" "Install curl first." command -v curl
-check "GNU Stow" "Install stow first (the dev box has it)." command -v stow
 begin
 
+stage_each_run "zsh and Stow (apt)" install_zsh_and_stow
 stage "The dotfiles repo" clone_dotfiles
 stage_each_run "Tools (mise)" install_linux_tools
 stage_each_run "Dotfiles linked" link_linux_dotfiles
@@ -697,6 +698,18 @@ link_dotfiles() {
   # pnpm, node and npm are Vite+'s shims; its ~/.zshenv puts them on every zsh's PATH.
   vp env setup
   vp env on
+}
+
+install_zsh_and_stow() {
+  local missing=()
+  command -v zsh >/dev/null || missing+=(zsh)
+  command -v stow >/dev/null || missing+=(stow)
+  if (( ${#missing[@]} == 0 )); then note "Already installed."; return; fi
+  try "Installing ${missing[*]}" install_with_apt "${missing[@]}"
+}
+
+install_with_apt() {
+  sudo apt-get update && sudo apt-get install -y "$@"
 }
 
 # Linux has no Nix: mise installs the shell's tools into the home at their latest releases, from my list
