@@ -10,6 +10,12 @@ if [ ! -d $ZINIT_HOME ]; then
 fi
 source "${ZINIT_HOME}/zinit.zsh"
 
+# Linux gets its tools from mise: on PATH before anything below looks for them (the dev box's own profile does it already)
+MISE_SHIMS="$HOME/.local/share/mise/shims"
+if [[ $OSTYPE != darwin* && ":$PATH:" != *":$MISE_SHIMS:"* ]]; then
+  export PATH="$MISE_SHIMS:$PATH"
+fi
+
 # Prompt
 if [ "$TERM_PROGRAM" != "Apple_Terminal" ] && (( $+commands[oh-my-posh] )); then
   eval "$(oh-my-posh init zsh --config $HOME/.config/ohmyposh/zen.toml)"
