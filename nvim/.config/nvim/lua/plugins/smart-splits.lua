@@ -27,6 +27,16 @@ local function listen_for_herdr_app()
     pcall(vim.fn.serverstart, socket)
 end
 
+local function in_rex()
+    return vim.env.REX_BLOCK and not vim.env.TMUX
+end
+
+-- Said through the terminal, as Rex's program status, since a rex command on another machine
+-- doesn't reach the Mac's panes. Cleared at once: only the change counts (rex/.config/rex/panes.lua).
+local function tell_rex_edge(direction)
+    vim.api.nvim_ui_send("\27]7501;state=idle:id=neovim-edge/" .. direction .. "\27\\\27]7501;state=clear:id=neovim-edge\27\\")
+end
+
 return {
     "mrjones2014/smart-splits.nvim",
     -- v3 moved tmux/herdr support into separate backend plugins; keep v2 until they mature.
@@ -42,10 +52,12 @@ return {
         -- Matches the old tmux.nvim resize_step_x/y.
         default_amount = 5,
         -- Matches tmux.nvim's cycle_navigation = false.
-        -- herdr-app has no smart-splits backend, so at an edge its window moves the pane
-        -- (herdr-app/.config/herdr-app/mods/keys forwards ctrl+hjkl here).
+        -- Neither herdr-app nor Rex has a smart-splits backend, so at an edge their window moves the pane
+        -- (herdr-app/.config/herdr-app/mods/keys and rex/.config/rex/panes.lua forward ctrl+hjkl here).
         at_edge = function(ctx)
-            if in_herdr_app() then
+            if in_rex() then
+                tell_rex_edge(ctx.direction)
+            elseif in_herdr_app() then
                 vim.system({ "herdr-app", "do", "pane.go", "--direction", ctx.direction })
             end
         end,
