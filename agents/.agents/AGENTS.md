@@ -115,6 +115,14 @@ In a repository that uses worktrees, its main checkout stays on its default bran
 
 Start a dev server, watcher or tunnel in its own herdr terminal with `hc run --bg --name <what> --cwd <dir> -- <command>`. Never use `run_in_background`, `&` or `nohup` for them. The user can't see those, and they die with your session. Read its output with `hc read <name>`, stop it with `hc kill <name>`, and tell the user its name and URL. Where `hc` is missing, run it in the background and say where it runs.
 
+## Projects in Herdr
+
+Herdr's sidebar sorts Claude sessions into the user's projects. When the user says "project" they mean one of these, unless they name a repository or a Linear project. Yours is the `herdr.project` label in `hc get "$HC_TERMINAL_ID"`; with no label, or `none`, you are in no project. A session you start with `hc run` lands in your own project. To put it in another, add `--label herdr.project=<project name>`; to keep it out of every project, add `--label herdr.project=none`. Do this only when the user names a project or asks for it to be kept apart.
+
+## In Rex
+
+When `$REX_BLOCK` is set you are in Rex, and the user looks there, not in herdr: never use `hc`. Start what the sections above give to `hc run`, and every further Claude session, with `rex-tab <name> --cwd <dir> -- <command>`. It starts a session of its own in your project, on your machine, and prints its block. Read that with `rex capture -b <block>`, type into it with `rex send --submit -b <block> '<text>'`, stop it with `rex block close <block>`. If `rex-tab` fails, say so; don't fall back to `hc`. A "project" in Rex is a heading in the tree beside you: every session of that name.
+
 ## Instruct shorthand
 
 When the user says `Instruct <something>`, add or update a rule for it — in this file if it's universal, in the repo's own agent docs if it isn't.

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Starts a session of its own in this chat's Rex project, on this machine, and prints its block:
+#   rex-tab <name> [--cwd <folder>] -- <command…>
+# Rex's own `rex run` opens it on this machine's server, unseen by the Mac whose project the chat is in. So this
+# asks the Mac's tree (rex/.config/rex/tree/tabs.lua) through the chat's terminal. All that is sent is an id: the
+# command waits in a file only this account can read, so nothing a terminal prints can make Rex run something.
+set -euo pipefail
+
+REQUESTS=$HOME/.local/state/rex-tab
+SECONDS_TO_WAIT=20
+
+main() {
+  if [[ ${1:-} == --begin ]]; then begin "${2:-}"; else ask "$@"; fi
+}
+
+ask() {
+  local name=${1:-} folder=$PWD terminal id
+  [[ -n $name && $name != -* ]] || usage
+  shift
+  if [[ ${1:-} == --cwd ]]; then folder=$(cd "${2:?--cwd needs a folder}" && pwd); shift 2; fi
+  [[ ${1:-} == -- && $# -gt 1 ]] || usage
+  shift
+  [[ -n ${REX_BLOCK:-} ]] || fail "this is not a Rex terminal"
+  terminal=$(own_terminal) || fail "this chat has no terminal to ask through"
+  id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  trap "signal clear $id $terminal; rm -rf '$REQUESTS/$id'" EXIT
+  save "$id" "$name" "$folder" "$@"
+  wait_for_tab "$id" "$terminal"
+}
+
+# In the new tab: says which block it is, then becomes the command.
+begin() {
+  local request=$REQUESTS/$1 word command=()
+  [[ $1 =~ ^[0-9a-f]{32}$ && -d $request ]] || fail "nobody is waiting for this tab"
+  while IFS= read -r -d '' word; do command+=("$word"); done < "$request/command"
+  printf '\033]0;%s\007' "$(cat "$request/name")"
+  cd "$(cat "$request/folder")"
+  printf '%s\n' "$REX_BLOCK" > "$request/block.part"
+  mv "$request/block.part" "$request/block"
+  exec "${command[@]}"
+}
+
+save() {
+  local request=$REQUESTS/$1
+  umask 077
+  mkdir -p "$request"
+  printf '%s' "$2" > "$request/name"
+  printf '%s' "$3" > "$request/folder"
+  printf '%s\0' "${@:4}" > "$request/command"
+}
+
+# Asked again every other second: a chat that clears its own status takes the request with it.
+wait_for_tab() {
+  local waited
+  for ((waited = 0; waited < SECONDS_TO_WAIT; waited++)); do
+    if ((waited % 2 == 0)); then signal idle "$1" "$2"; fi
+    sleep 1
+    if [[ -f $REQUESTS/$1/block ]]; then cat "$REQUESTS/$1/block"; return; fi
+  done
+  fail "Rex did not open the tab; is Rex, with its tree, running on the Mac?"
+}
+
+# A record of the Program Status Protocol (OSC 7501) under an id of its own, beside the chat's status.
+signal() {
+  printf '\033]7501;state=%s:id=open-tab/%s\033\\' "$1" "$2" > "$3"
+}
+
+# An agent runs commands without a terminal; the nearest process above that has one is the agent.
+own_terminal() {
+  local pid=$$ name
+  while [[ $pid -gt 1 ]]; do
+    name=$(ps -o tty= -p "$pid" | tr -d ' ')
+    if [[ $name != \?* && -c /dev/$name ]]; then printf '/dev/%s\n' "$name"; return; fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+  done
+  return 1
+}
+
+usage() { echo "usage: rex-tab <name> [--cwd <folder>] -- <command…>" >&2; exit 2; }
+fail() { echo "rex-tab: $1" >&2; exit 1; }
+
+main "$@"
