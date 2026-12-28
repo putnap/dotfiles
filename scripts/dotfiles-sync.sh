@@ -22,10 +22,12 @@ main() {
   apply_if_pending
 }
 
-# The folder's age is the time since the last run began, and mkdir lets in only one of several shells.
+# One folder for each stretch of minutes: mkdir lets in only one of the shells that open together, as they do after
+# a restart. The folders of earlier stretches go once they are old.
 take_turn() {
-  find "$STATE/turn" -maxdepth 0 -mmin +"$MINUTES_BETWEEN_RUNS" -exec rmdir {} \; 2>/dev/null
-  mkdir "$STATE/turn" 2>/dev/null
+  mkdir "$STATE/turn-$(($(date +%s) / 60 / MINUTES_BETWEEN_RUNS))" 2>/dev/null || return 1
+  find "$STATE" -maxdepth 1 -name 'turn*' -mmin +"$MINUTES_BETWEEN_RUNS" -exec rmdir {} \; 2>/dev/null
+  return 0
 }
 
 head_commit() {

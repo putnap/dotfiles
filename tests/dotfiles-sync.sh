@@ -13,7 +13,7 @@ mkdir -p "$HOME"
 commit() { git -C "$1" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m "$2"; }
 sync() { bash "$script" || true; }
 # As if the last run began long ago.
-wait_out() { touch -t 202001010000 "$state/turn"; }
+wait_out() { rmdir "$state"/turn-*; }
 applies() { wc -l < "$HOME/applies" | tr -d ' '; }
 fail() { echo "FAIL: $1"; cat "$state/log" 2>/dev/null; exit 1; }
 
@@ -55,6 +55,13 @@ rm "$HOME/apply-breaks" "$state/notice"
 wait_out; sync
 [ "$(applies)" = 3 ] && grep -q 'now at .* third' "$state/notice" || fail "the failed apply was not tried again"
 rm "$state/notice"
+
+# Many shells open at once, long after the last run: one of them pulls.
+mkdir -p "$state/turn" && touch -t 202001010000 "$state/turn"
+wait_out; : > "$state/log"
+for _ in $(seq 12); do sync & done; wait
+[ "$(grep -c step=pull "$state/log")" = 1 ] || fail "$(grep -c step=pull "$state/log") of 12 shells opened together pulled"
+[ ! -e "$state/turn" ] || fail "an old turn's folder was left behind"
 
 # History that parted from GitHub's is left alone and reported with git's own words.
 commit "$HOME/dotfiles" "local" 
