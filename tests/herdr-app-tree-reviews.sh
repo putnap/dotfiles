@@ -12,7 +12,7 @@ trap 'rm -rf "$scratch"' EXIT
 
 cat > "$scratch/gpui.mjs" <<'STUB'
 const element = new Proxy(function () {}, { get: () => element, apply: () => element });
-export const div = element, svg = element, h_flex = element;
+export const div = element, svg = element, h_flex = element, v_flex = element;
 STUB
 cat > "$scratch/herdr.mjs" <<'STUB'
 export const exec = async () => globalThis.gh;

@@ -3,8 +3,9 @@
 // One row, shown only while there is something to say; a click opens the Linear hub on its
 // Reviews tab. What changed since the last answer is said as a toast.
 import { div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { exec, openOverlay, readTextFile, appHome } from "herdr";
+import { openReview } from "./git.js";
 
 const HUB = "linear-hub";
 const LINEAR = "linear-code";
@@ -50,6 +51,22 @@ export function reviewsShelf(t, reviews) {
     .child(div().flex_1().text_size(12).font_medium().text_color(t.dim).child("Reviews"))
     .when(failing > 0, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`${failing} failing`)))
     .when(reviews.waiting.length > 0, (el) => el.child(div().text_size(11.5).text_color(t.foreground).child(`${reviews.waiting.length} to review`)));
+}
+
+// Your open pull requests no project claims (pullRequestsInNoProject), folded to a count; open,
+// each opens on GitHub.
+export function noProjectShelf(t, pullRequests, open, toggle) {
+  return v_flex().flex_none().border_t(1).border_color(t.border)
+    .child(h_flex().id("tree-no-project-prs").h(32).flex_none().px(16).gap(8).items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click(toggle)
+      .child(svg("mods/tree/git-pull-request.svg").size(12).text_color(t.dim))
+      .child(div().flex_1().text_size(12).font_medium().text_color(t.dim).child("Pull requests in no project"))
+      .child(div().text_size(11.5).text_color(t.foreground).child(String(pullRequests.length)))
+      .child(svg(`mods/workspace-chrome/${open ? "chevron-down" : "chevron-right"}.svg`).size(12).text_color(t.dim)))
+    .when(open, (el) => el.children(pullRequests.map((pr) => h_flex().id(`tree-no-project-pr-${pr.number}`).h(26).flex_none().px(16).gap(8)
+      .items_center().cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => openReview(cx, null, pr))
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`#${pr.number}`))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(pr.title)))));
 }
 
 // Mods can't share files, so the hub is opened as its own mod.json says, on the tab asked for.

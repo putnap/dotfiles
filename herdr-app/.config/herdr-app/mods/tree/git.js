@@ -9,6 +9,7 @@ export class Git {
   constructor() {
     this.checkouts = {}; // "machine:folder" -> { top, repo, linked, branch, changes, drift } | null outside git
     this.pullRequests = {}; // "machine:top" -> { number, title, state, url, issue } | null without one
+    this.pullRequestsByUrl = {}; // a remembered pull request's url -> as above, asked again while it is open
     this.askedAt = {};
   }
 
@@ -20,15 +21,22 @@ export class Git {
     return this.pullRequests[place(machine, top)] ?? null;
   }
 
-  // Asks about every folder and checkout given whose answer is missing or old.
-  async refresh(folders, tops) {
+  pullRequestAt(url) {
+    return this.pullRequestsByUrl[url] ?? null;
+  }
+
+  // Asks about every folder, checkout and remembered pull request ({ machine, url }) given whose
+  // answer is missing or old.
+  async refresh(folders, tops, remembered) {
     const checkouts = folders.filter(({ machine, folder }) => this.due(`c:${place(machine, folder)}`, CHECKOUT_SECONDS));
     const pulls = tops.filter(({ machine, top }) => this.due(`p:${place(machine, top)}`, PULL_REQUEST_SECONDS));
+    const rememberedPulls = remembered.filter(({ url }) => this.due(`u:${url}`, PULL_REQUEST_SECONDS));
     await inTurns([
       ...checkouts.map(({ machine, folder }) => () => this.askAboutCheckout(machine, folder)),
-      ...pulls.map(({ machine, top }) => async () => { this.pullRequests[place(machine, top)] = await askPullRequest(machine, top); }),
+      ...pulls.map(({ machine, top }) => async () => { this.pullRequests[place(machine, top)] = await askPullRequest(machine, [], top); }),
+      ...rememberedPulls.map(({ machine, url }) => async () => { this.pullRequestsByUrl[url] = await askPullRequest(machine, [url], null); }),
     ]);
-    return checkouts.length + pulls.length > 0;
+    return checkouts.length + pulls.length + rememberedPulls.length > 0;
   }
 
   // An ask that failed (the machine out of reach, herdr-core busy) keeps the last answer:
@@ -44,6 +52,18 @@ export class Git {
     this.askedAt[key] = now;
     return true;
   }
+}
+
+// Opens where a pull request is reviewed: Linear's review, asked of gh when not known yet (Linear
+// comments its link a moment after the pull request opens), else GitHub.
+export function openReview(cx, machine, pr) {
+  cx.spawn(async (cx) => cx.open_url(await reviewUrl(machine, pr)));
+}
+
+async function reviewUrl(machine, pr) {
+  if (pr.review) return pr.review;
+  const asked = await askPullRequest(machine, [pr.url], null);
+  return asked?.review ?? pr.url;
 }
 
 // Linear ids in branches (feature/eng-2919-flag-ui) say more in less room; else the last segment.
@@ -101,9 +121,10 @@ async function askDrift(machine, top) {
 const LINEAR_ISSUE = /https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z]+-\d+)[\w-]*/;
 const LINEAR_REVIEW = /https:\/\/linear\.app\/[\w-]+\/review\/[\w-]+/;
 
-async function askPullRequest(machine, top) {
+// The pull request of the branch checked out in cwd, or the one named ([url]).
+async function askPullRequest(machine, named, cwd) {
   try {
-    const r = await exec("gh", ["pr", "view", "--json", "number,title,state,isDraft,url,body,comments,statusCheckRollup"], { cwd: top, on: machine });
+    const r = await exec("gh", ["pr", "view", ...named, "--json", "number,title,state,isDraft,url,body,comments,statusCheckRollup"], { ...(cwd ? { cwd } : {}), on: machine });
     if (r.code !== 0) return null;
     const pr = JSON.parse(r.stdout);
     const text = [pr.body ?? "", ...(pr.comments ?? []).map((c) => c.body ?? "")].join(" ");

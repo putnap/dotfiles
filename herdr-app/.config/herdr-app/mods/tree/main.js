@@ -1,20 +1,29 @@
-// herdr's sidebar (local-plugins/sidebar) in Herdr: the tree of spaces, worktrees and agents
-// with the inbox and clauth's accounts below it, drawn as t3code's sidebar. Collapsing narrows it
+// herdr's sidebar (local-plugins/sidebar) in Herdr: the projects and their chats, grouped by state,
+// with the inbox and clauth's accounts below them, drawn as t3code's sidebar. Collapsing narrows it
 // to a strip of space tiles instead of hiding it, so shift+up/down still walk it (tree.next / tree.previous).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, exec, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, notify, checking, window } from "herdr";
-import { Git, ticketOf } from "./git.js";
+import { run, spaces, focused, theme, nextCommand, setAgentOrder, keys, agents, openOverlay, notify, checking, window, props } from "herdr";
+import { Git, ticketOf, openReview } from "./git.js";
 import { buildTree, nextStop, latestAttention, shellStop } from "./model.js";
-import { spaceColor, publishSpaceColors } from "./colors.js";
+import { publishSpaceColors, machineColor, repoColor } from "./colors.js";
 import { askAccounts, accountsShelf } from "./accounts.js";
 import { askCacheExpiries } from "./cache.js";
 import { askFirstPrompts } from "./prompts.js";
-import { askPorts, portsKey } from "./ports.js";
-import { askReviews, reviewEvents, hasReviews, reviewsShelf, openReviews } from "./reviews.js";
+import { askPorts, portsKey, chatPortsKey } from "./ports.js";
+import { askReviews, reviewEvents, hasReviews, reviewsShelf, noProjectShelf, openReviews } from "./reviews.js";
 import { checkAtuinSync, announce, atuinSyncShelf } from "./atuin-sync.js";
 import { checkGcloud, signIn, announce as announceGcloud, signInShelf, unsharedShelf, SIGNED_IN_EVERYWHERE } from "./gcloud.js";
 import { pullArtifacts, openNewestPage } from "./artifacts.js";
+import { savedProjects, saveProjects, rememberPullRequests, pullRequestsInNoProject, NO_PROJECT } from "./projects.js";
+import { resumeChat, moveToProject, pickPlace, chatOfAgent, rememberRunningChats, forgetEmptyChats, keepJoinedChats, labelProjectChats, joinOpenersProject, focusStartedChat, giveSpace, askPlace, focusedPlace } from "./chats.js";
+import { openProjectMenu, askProjectName, projectOverlay, askChatIn, askLooseChat } from "./project-menu.js";
+import { requestsToOpen, announceRequests, requestShelf, reportsToPass, passReport, AskedTabDialog } from "./asked-tabs.js";
+import { rememberPlaces } from "./places.js";
+import { followReady, dismissReady } from "./ready.js";
+import { ProjectPanel, PANEL_ID, panelFacts, panelChats, projectToShow, mainChatOf, pullRequestsSeen, publishPanel, panelWanted, togglePanel, age } from "./panel.js";
+import { askLastSaid } from "./said.js";
+import { askWorkedIn, askPullRequestsMade } from "./worked.js";
 
 const EXPANDED_WIDTH = 280;
 // The 20px icons with 11px either side.
@@ -28,18 +37,48 @@ const META_SIZE = 12;
 
 export default class Tree extends View {
   init(_props, cx) {
+    // The tree layout docks this mod again on the right as the project panel (panel.js).
+    if (props()?.panel) {
+      this.overlay = new ProjectPanel();
+      return;
+    }
+    // The sidebar opens this mod again as its projects' menus and dialogs (project-menu.js).
+    if (props()?.projects) {
+      this.overlay = projectOverlay(props().projects, cx);
+      return;
+    }
+    // And as the question whether a chat may run something on another machine (asked-tabs.js).
+    if (props()?.askedTab) {
+      this.overlay = new AskedTabDialog(props().askedTab);
+      return;
+    }
     this.git = new Git();
     this.width = EXPANDED_WIDTH;
     this.cursor = null;
     this.leftAgent = null;
     this.inboxOpen = true;
-    this.closedFolders = new Set();
+    this.openProject = null; // the one project open, or none
+    this.noProjectClosed = false;
+    this.toggledStates = new Set(); // state headings folded, or unfolded, against their default (projects.js)
+    this.focusTrail = []; // the panes focused lately, oldest first
+    this.seenAgents = null; // the agents' addresses as of the last render; null before the first
+    this.statusesBefore = null; // { address: status } as of the last render, for ready.js
+    this.drag = null; // { row, from, moving, pointer, zones, over }: a chat pressed, then dragged
     this.cacheExpiries = {};
     this.firstPrompts = {};
     this.ports = {};
+    this.lastSaid = {}; // { address: words } for the project panel's chats (said.js)
+    this.workedIn = {}; // { address: [folder, …] } they last cd'd into (worked.js)
+    this.pullRequestsMade = {}; // { session: [url, …] } the projects' chats made (worked.js)
+    this.saidAsked = null; // which of them, in which state, were last asked about
+    this.panelShown = null; // null before the first render
     this.accounts = [];
     this.accountsOpen = false;
     this.reviews = null; // not asked yet
+    this.panelProject = null; // the project the panel tells about (panel.js projectToShow)
+    this.noProjectPullRequestsOpen = false;
+    this.tabRequests = []; // what chats ask to run on other machines (asked-tabs.js)
+    this.reportsPassed = new Set(); // the ids of what those reported back
     this.atuinProblems = [];
     this.gcloud = SIGNED_IN_EVERYWHERE;
     this.gcloudSigningIn = false;
@@ -56,6 +95,8 @@ export default class Tree extends View {
     cx.timer.every(30000, (cx) => windowShown() && this.refreshAccounts(cx));
     this.refreshReviews(cx);
     cx.timer.every(180000, (cx) => windowShown() && this.refreshReviews(cx));
+    // Also while hidden: a chat waits for them.
+    cx.timer.every(1000, (cx) => this.followAskedTabs(cx));
     // Also while hidden: it puts a rebooted machine's atuin key back, and the shelf waits for you.
     this.refreshAtuinSync(cx);
     cx.timer.every(300000, (cx) => this.refreshAtuinSync(cx));
@@ -65,29 +106,180 @@ export default class Tree extends View {
   }
 
   render(cx) {
-    const tree = buildTree(this.git, this.closedFolders, this.firstPrompts);
+    if (this.overlay) return this.overlay.render(cx);
+    const tree = this.openFocusedSection(this.tree());
+    focusStartedChat();
+    this.followFocus(tree);
+    this.followReady(tree);
+    rememberPlaces(tree.checkouts);
+    this.showPanel(tree, cx);
     this.refreshGit(cx, tree);
     publishSpaceColors(theme(), tree.folderOf);
-    setAgentOrder([...tree.inbox, ...tree.rows.filter((r) => r.kind === "agent")].map((r) => r.agent.address));
+    setAgentOrder([...tree.inbox, ...tree.rows.filter((r) => r.agent)].map((r) => r.agent.address));
     const body = this.width < 120 ? collapsedView(tree) : expandedView(tree, this);
     return v_flex().id("tree-root").relative().size_full().bg(theme().chrome)
       .on_size_change((size, cx) => { this.width = size.width; cx.notify(); })
+      .on_window_mouse_move((event, cx) => this.dragOver(event, cx))
+      .on_window_mouse_up("left", (event, cx) => this.drop(event, cx))
       .child(body)
+      .when(Boolean(this.drag?.moving), (el) => el.child(dragLabel(theme(), this.drag)))
       .child(foldingEdge(this));
   }
 
-  refreshGit(cx, tree = buildTree(this.git, this.closedFolders, this.firstPrompts)) {
+  // One project is open at a time, or none; "No project" folds on its own.
+  tree() {
+    const projects = savedProjects();
+    const closed = projects.map((project) => project.id).filter((id) => id !== this.openProject);
+    return buildTree(this.git, this.firstPrompts, projects, new Set([...closed, ...(this.noProjectClosed ? [NO_PROJECT] : [])]), this.toggledStates);
+  }
+
+  // Focus moving to a chat hidden in a folded section (an inbox click, a key) opens that section,
+  // then the folded state heading in it.
+  // A chat just started takes focus before Herdr sees Claude in it, so it isn't in the tree yet:
+  // the section is opened once it is.
+  openFocusedSection(tree) {
+    const pane = focused()?.pane ?? null;
+    if (pane === this.lastFocusedPane || !tree.rows.some((row) => row.here || row.holdsFocus)) return tree;
+    this.lastFocusedPane = pane;
+    return this.openWhatHidesFocus(this.openWhatHidesFocus(this.closeProjectLeft(tree)));
+  }
+
+  // Focus moving to a chat in no project folds the open project, as moving into another project does.
+  closeProjectLeft(tree) {
+    if (!tree.rows.some((row) => row.zone === NO_PROJECT && (row.here || row.holdsFocus))) return tree;
+    this.openProject = null;
+    return this.tree();
+  }
+
+  openWhatHidesFocus(tree) {
+    const holder = tree.rows.find((row) => row.holdsFocus);
+    if (!holder) return tree;
+    OPEN_FOLDED[holder.kind](this, holder);
+    return this.tree();
+  }
+
+  // The project panel beside a project's main chat. What its chats last said is read again when
+  // one of them changes state, and each minute.
+  showPanel(tree, cx) {
+    this.panelProject = projectToShow(tree.rows, this.panelProject);
+    const facts = panelFacts(tree.rows, this.panelProject, (row) => this.portsOf(row), this.lastSaid, (row) => this.worktreesOf(row));
+    publishPanel(facts);
+    const wanted = panelWanted(facts);
+    if (wanted !== this.panelShown) run(wanted ? "layout.show" : "layout.hide", { id: PANEL_ID });
+    this.panelShown = wanted;
+    const chats = panelChats(facts);
+    const addresses = [...chats.map((chat) => chat.address), ...mainChatOf(tree.rows, this.panelProject)];
+    const asked = JSON.stringify([chats.map((chat) => [chat.address, chat.state]), addresses]);
+    if (asked === this.saidAsked || addresses.length === 0) return;
+    this.saidAsked = asked;
     cx.spawn(async (cx) => {
-      if (await this.git.refresh(tree.paths, tree.tops)) cx.notify();
+      [this.lastSaid, this.workedIn] = await Promise.all([askLastSaid(addresses), askWorkedIn(addresses)]);
+      cx.notify();
+    });
+  }
+
+  // The worktrees a chat cd'd into besides its own checkout; the main checkout is where it reads.
+  // An ended chat (no address) works nowhere.
+  worktreesOf(row) {
+    if (!row.address) return [];
+    const machine = machineOfAddress(row.address);
+    const checkouts = this.workedCheckouts(row.address).filter((checkout) => checkout.linked && checkout.top !== row.top);
+    return checkouts.map((checkout) => ({ machine, top: checkout.top, branch: checkout.branch, changes: checkout.changes, pullRequest: this.git.pullRequest(machine, checkout.top) }));
+  }
+
+  workedCheckouts(address) {
+    const checkouts = (this.workedIn[address] ?? []).map((folder) => this.git.checkout(machineOfAddress(address), folder)).filter(Boolean);
+    return checkouts.filter((checkout, i) => checkouts.findIndex((other) => other.top === checkout.top) === i);
+  }
+
+  // What git and gh are asked about for the folders chats cd'd into, beside the sidebar's own.
+  workedPlaces() {
+    const addresses = Object.keys(this.workedIn);
+    return {
+      paths: addresses.flatMap((address) => this.workedIn[address].map((folder) => ({ machine: machineOfAddress(address), folder }))),
+      tops: addresses.flatMap((address) => this.workedCheckouts(address).filter((checkout) => checkout.linked).map((checkout) => ({ machine: machineOfAddress(address), top: checkout.top }))),
+    };
+  }
+
+  // Those the projects' chats made, for gh to tell about until they land or close: one the project
+  // store already keeps as landed isn't asked again.
+  openPullRequestsMade() {
+    const chats = savedProjects().flatMap((project) => project.chats).filter((chat) => chat.session);
+    const finished = new Set(chats.flatMap((chat) => chat.pullRequests ?? []).filter((pr) => FINISHED_PULL_REQUESTS.includes(pr.state)).map((pr) => pr.url));
+    const made = chats.flatMap((chat) => (this.pullRequestsMade[chat.session] ?? []).map((url) => ({ machine: chat.machine ?? null, url })));
+    return made.filter(({ url }) => !finished.has(url) && !FINISHED_PULL_REQUESTS.includes(this.git.pullRequestAt(url)?.state));
+  }
+
+  // A row's servers: those started in its chat's terminals, then those of its checkouts that no
+  // terminal holds. A project's header is its main chat's.
+  portsOf(row) {
+    const address = row.kind === "project" ? row.main?.address : row.address;
+    const ports = [...(this.ports[chatPortsKey(address)] ?? []), ...row.tops.flatMap((top) => this.ports[portsKey(row.machine, top)] ?? [])];
+    return ports.filter((port, i) => ports.findIndex((other) => other.port === port.port) === i);
+  }
+
+  noProjectPullRequests() {
+    return pullRequestsInNoProject(this.reviews?.mine ?? [], savedProjects(), this.pullRequestsMade);
+  }
+
+  followReady(tree) {
+    const here = agents().find((agent) => agent.pane === focused()?.pane)?.address ?? null;
+    followReady(tree.running, this.statusesBefore, here, Date.now());
+    this.statusesBefore = Object.fromEntries(Object.entries(tree.running).map(([address, chat]) => [address, chat.status]));
+  }
+
+  // A report's label is still there for a moment after it was passed on.
+  followAskedTabs(cx) {
+    const requests = requestsToOpen();
+    announceRequests(requests, this.tabRequests.map((request) => request.id));
+    if (JSON.stringify(requests) !== JSON.stringify(this.tabRequests)) cx.notify();
+    this.tabRequests = requests;
+    for (const report of reportsToPass().filter(({ id }) => !this.reportsPassed.has(id))) {
+      this.reportsPassed.add(report.id);
+      cx.spawn(() => passReport(report));
+    }
+  }
+
+  // A Claude opened since the last render joins the project of the pane focused before its own.
+  // Those already running when the sidebar first draws are left where they are.
+  followFocus(tree) {
+    const pane = focused()?.pane;
+    if (pane && this.focusTrail.at(-1) !== pane) this.focusTrail = [...this.focusTrail, pane].slice(-FOCUS_TRAIL_LENGTH);
+    const now = agents();
+    const fresh = this.seenAgents ? now.filter((agent) => !this.seenAgents.has(agent.address)) : [];
+    if (fresh.length > 0) joinOpenersProject(fresh, this.focusTrail, tree.rows);
+    this.seenAgents = new Set(now.map((agent) => agent.address));
+  }
+
+  refreshGit(cx, tree = this.tree()) {
+    cx.spawn(async (cx) => {
+      const worked = this.workedPlaces();
+      if (!(await this.git.refresh([...tree.paths, ...worked.paths], [...tree.tops, ...worked.tops], [...openRememberedPullRequests(), ...this.openPullRequestsMade()]))) return;
+      this.rememberPullRequests();
+      cx.notify();
     });
   }
 
   refreshEachMinute(cx) {
     cx.spawn(async (cx) => {
-      const tops = buildTree(this.git, this.closedFolders, this.firstPrompts).tops;
-      [this.cacheExpiries, this.firstPrompts, this.ports] = await Promise.all([askCacheExpiries(agents()), askFirstPrompts(agents()), askPorts(tops), pullArtifacts()]);
+      const tree = this.tree();
+      keepJoinedChats(tree.rows);
+      labelProjectChats();
+      this.saidAsked = null;
+      const made = askPullRequestsMade(savedProjects().flatMap((project) => project.chats).filter((chat) => chat.session).map((chat) => ({ machine: chat.machine ?? null, session: chat.session })));
+      [this.cacheExpiries, this.firstPrompts, this.ports] = await Promise.all([askCacheExpiries(agents()), askFirstPrompts(agents()), askPorts(tree.tops), pullArtifacts(), rememberRunningChats(runningChats(tree)), forgetEmptyChats(runningChats(tree))]);
+      this.pullRequestsMade = await made;
+      this.rememberPullRequests();
       cx.notify();
     });
+  }
+
+  // After rememberRunningChats has saved, so neither overwrites the other.
+  rememberPullRequests() {
+    const projects = savedProjects();
+    const seen = pullRequestsSeen(this.tree().rows, (row) => this.worktreesOf(row), (row) => this.pullRequestsMade[row.chat.session] ?? [], (url) => this.git.pullRequestAt(url));
+    const remembered = rememberPullRequests(projects, seen);
+    if (JSON.stringify(remembered) !== JSON.stringify(projects)) saveProjects(remembered);
   }
 
   refreshAccounts(cx) {
@@ -113,6 +305,7 @@ export default class Tree extends View {
   refreshAtuinSync(cx) {
     cx.spawn(async (cx) => {
       const problems = await checkAtuinSync();
+      if (!problems) return;
       announce(this.atuinProblems, problems);
       this.atuinProblems = problems;
       cx.notify();
@@ -159,7 +352,7 @@ export default class Tree extends View {
   // A press saves where it landed; when the focus has since moved some other way, the next
   // press starts from wherever the focus is now. Walking only the inbox skips the tree.
   walk(step, inboxOnly) {
-    const tree = buildTree(this.git, this.closedFolders, this.firstPrompts);
+    const tree = this.tree();
     const cursor = this.cursor?.pane === focused()?.pane && (!inboxOnly || this.cursor.inbox) ? this.cursor : null;
     const list = inboxOnly ? cursor?.inbox ?? tree.inbox : tree.rows;
     const row = nextStop(list, cursor, step);
@@ -168,24 +361,107 @@ export default class Tree extends View {
     this.cursor = { key: row.key, pane: focused()?.pane, inbox: inboxOnly ? list : null };
   }
 
-  // Folders closed in the sidebar still have their shells: the key works on what is focused.
+  // The key works on the focused checkout, which no row draws.
   stepToShell() {
-    const stop = shellStop(buildTree(this.git, new Set(), this.firstPrompts).rows, this.leftAgent);
+    const stop = shellStop(this.tree().checkouts, this.leftAgent);
     if (!stop) return;
     this.leftAgent = agents().find((agent) => agent.pane === focused()?.pane)?.address ?? this.leftAgent;
     if (stop.newTab) run("tab.new", stop.newTab);
     else land({ target: stop });
   }
 
+  // cmd+n: a new chat beside the focused one, in its project, else in no project; the picker asks
+  // on which machine and in which repository.
+  newChat() {
+    const zone = this.tree().rows.find((row) => row.here && row.agent)?.zone;
+    if (zone && zone !== NO_PROJECT) askChatIn(zone);
+    else askLooseChat();
+  }
+
   jumpToAttention() {
-    const row = latestAttention(buildTree(this.git, this.closedFolders, this.firstPrompts));
+    const row = latestAttention(this.tree());
     if (row) land(row);
+  }
+
+  // A press on a chat becomes a drag once the pointer has moved a few pixels with the button held;
+  // its name then follows the pointer.
+  press(row, event) {
+    this.drag = { row, from: event.position, moving: false, pointer: null, zones: {}, over: null };
+  }
+
+  dragOver(event, cx) {
+    if (!this.drag || event.pressed_button !== "left") return;
+    const { x, y } = this.drag.from;
+    if (!this.drag.moving && Math.hypot(event.position.x - x, event.position.y - y) < DRAG_START_PX) return;
+    this.drag.moving = true;
+    this.drag.pointer = event.local_position;
+    cx.notify();
+  }
+
+  // A drop zone the pointer moves over says where it is, to light it and to be found on release.
+  overZone(zone, bounds, cx) {
+    if (!this.drag?.moving) return;
+    this.drag.zones[zone] = bounds;
+    if (this.drag.over !== zone) cx.notify();
+    this.drag.over = zone;
+  }
+
+  // Released inside a project, the chat moves there; in "No project", out of its project. Where it
+  // lands is read from the release itself, so nothing a hover left behind decides it.
+  drop(event, cx) {
+    const { drag } = this;
+    this.drag = null;
+    if (!drag?.moving) return;
+    dragEndedAt = Date.now();
+    cx.notify();
+    const zone = Object.keys(drag.zones).find((key) => contains(drag.zones[key], event.position));
+    const projectId = zone === NO_PROJECT ? null : zone;
+    if (zone === undefined || projectId === (drag.row.projectId ?? null)) return;
+    moveToProject(drag.row.chat ?? chatOfAgent(drag.row.agent), projectId);
   }
 }
 
+const DRAG_START_PX = 4;
+const FOCUS_TRAIL_LENGTH = 8;
+
+// A drag released over a row is no click on it.
+let dragEndedAt = 0;
+
+function justDragged() {
+  return Date.now() - dragEndedAt < 300;
+}
+
+function contains(bounds, point) {
+  return point.x >= bounds.x && point.x <= bounds.x + bounds.width && point.y >= bounds.y && point.y <= bounds.y + bounds.height;
+}
+
+// The dragged chat's name, beside the pointer and clear of it, so what's under it still lights.
+function dragLabel(t, drag) {
+  const { row, pointer } = drag;
+  const title = row.agent ? agentTitle(row.agent) : row.chat.title;
+  return div().absolute().left(pointer.x + 14).top(pointer.y + 10).max_w(220).h(26).px(10).flex().items_center()
+    .rounded(6).border_1().border_color(t.border).bg(t.popover).text_size(12.5).text_color(t.foreground)
+    .child(div().truncate().child(title));
+}
+
+// The running chats' titles as drawn and their spaces, by address, for projects to remember once they end,
+// and their sessions to be read, in folded projects too; a session without a tab has a name and no space.
+export function runningChats(tree) {
+  const rows = tree.rows.flatMap((row) => (row.kind === "project" ? [row.main, ...row.inside].filter(Boolean) : [row]));
+  const running = rows.filter((row) => row.chat && (row.agent || row.kind === "session"));
+  return Object.fromEntries(running.map((row) => [row.address, row.agent ? { title: agentTitle(row.agent), space: row.agent.space } : { title: row.name }]));
+}
+
 // What keys.json sends this mod: shift+up/down walk the tree and inbox, ctrl+shift+j/k the inbox
-// alone, as herdr's agent panel, ctrl+shift+i goes to whoever most recently wants you, and the
-// keys mod's prefix sends shell: the focused checkout's terminal, and back.
+// alone, as herdr's agent panel, ctrl+shift+i goes to whoever most recently wants you, cmd+n starts
+// a chat and cmd+shift+n a shell, and the keys mod's prefix sends shell: the focused checkout's terminal, and back.
+// What opens each kind of folded row.
+const OPEN_FOLDED = {
+  project: (view, row) => { view.openProject = row.project.id; },
+  loose: (view) => { view.noProjectClosed = false; },
+  state: (view, row) => toggleStateHeading(view, row),
+};
+
 const TREE_COMMANDS = {
   toggle: (view) => view.toggle(),
   next: (view) => view.walk(1, false),
@@ -193,6 +469,10 @@ const TREE_COMMANDS = {
   "inbox-next": (view) => view.walk(1, true),
   "inbox-previous": (view) => view.walk(-1, true),
   attention: (view) => view.jumpToAttention(),
+  "new-chat": (view) => view.newChat(),
+  "new-shell": () => askPlace({ start: "shell", title: "New shell" }, focusedPlace()),
+  "pick-place": () => pickPlace(),
+  "toggle-panel": () => togglePanel(),
   shell: (view) => view.stepToShell(),
   reviews: () => openReviews(),
   "open-page": () => openNewestPage(),
@@ -210,7 +490,10 @@ function foldingEdge(view) {
 }
 
 function land(row) {
-  if (row.target.terminal) run("agent.focus", { terminal: row.target.terminal });
+  if (row.target.resume) resumeChat(row.target.resume);
+  else if (row.target.newChat) askChatIn(row.target.newChat);
+  else if (row.target.giveSpace) giveSpace(row.target.giveSpace);
+  else if (row.target.terminal) run("agent.focus", { terminal: row.target.terminal });
   else if (row.target.pane) run("pane.focus", { pane: row.target.pane });
   else run("space.select", { id: row.target.space });
 }
@@ -219,78 +502,251 @@ function expandedView(tree, view) {
   const t = theme();
   return v_flex().size_full().min_h(0)
     .child(v_flex().id("tree-rows").flex_1().min_h(0).pb(6).gap(1).overflow_y_scrollbar()
-      .children(tree.rows.map((row) => ROW_VIEWS[row.kind](t, row, view))))
+      .children(sections(t, tree.rows, view)))
     .when(tree.inbox.length > 0, (el) => el.child(inbox(t, tree.inbox, view)))
+    .children(view.tabRequests.map((request) => requestShelf(t, request)))
     .when(view.atuinProblems.length > 0, (el) => el.child(atuinSyncShelf(t, view.atuinProblems)))
     .when(view.gcloud.login === "signed-out", (el) => el.child(signInShelf(t, view.gcloudSigningIn, (_e, cx) => { view.signInToGcloud(cx); cx.notify(); })))
     .when(view.gcloud.unshared.length > 0, (el) => el.child(unsharedShelf(t, view.gcloud.unshared)))
+    .when(view.noProjectPullRequests().length > 0, (el) => el.child(noProjectShelf(t, view.noProjectPullRequests(), view.noProjectPullRequestsOpen, (_e, cx) => { view.noProjectPullRequestsOpen = !view.noProjectPullRequestsOpen; cx.notify(); })))
     .when(view.reviews && hasReviews(view.reviews), (el) => el.child(reviewsShelf(t, view.reviews)))
     .when(view.accounts.length > 0, (el) => el.child(accountsShelf(t, view.accounts, view.accountsOpen, (_e, cx) => { view.accountsOpen = !view.accountsOpen; view.refreshAccounts(cx); cx.notify(); })));
 }
 
+// A chat's ports are those of every checkout it works in.
 function withPorts(row, view) {
-  return { ...row, ports: view.ports[portsKey(row.machine, row.top)] ?? [] };
+  return { ...row, ports: view.portsOf(row) };
 }
 
 const ROW_VIEWS = {
-  machine: (t, row) => machineRow(t, row),
-  folder: (t, row, view) => folderRow(t, row, view),
-  agent: (t, row, view) => agentRow(t, row, view.cacheExpiries[row.agent.address]),
-  checkout: (t, row, view) => checkoutRow(t, withPorts(row, view)),
-  session: (t, row) => sessionRow(t, row),
+  agent: (t, row, view) => movable(view, row, agentRow(t, withPorts(row, view), view.cacheExpiries[row.agent.address])),
+  session: (t, row, view) => sessionRow(t, withPorts(row, view)),
+  projects: (t, _row, view) => projectsHeader(t, view),
+  project: (t, row, view) => projectRow(t, withPorts(row, view), view),
+  chat: (t, row, view) => movable(view, row, endedChatRow(t, row)),
+  state: (t, row, view) => stateRow(t, row, view),
+  loose: (t, row, view) => looseRow(t, row, view),
+  shell: (t, row) => shellRow(t, row),
 };
 
-// Another machine's name over its folders, with a rule to the edge: one line for all of them,
-// and where a space on it is opened from.
-function machineRow(t, row) {
-  return h_flex().h(20).mt(12).pl(INSET).pr(INSET - 4).gap(8).flex_none().items_center()
-    .child(div().flex_none().text_size(11).font_medium().text_color(t.dim).child(row.name))
+// Each section, a project or "No project", is one place to drop a chat.
+function sections(t, rows, view) {
+  const [header, ...inside] = rows;
+  const zones = [...new Set(inside.map((row) => row.zone))];
+  const blocks = zones.map((zone) => sectionBlock(t, view, zone, inside.filter((row) => row.zone === zone)));
+  return [ROW_VIEWS[header.kind](t, header, view), ...blocks];
+}
+
+// An open project's states and chats hang under its name, on a line down from its icon, as
+// Linear's nested lists, so the next project reads as its sibling and not as one more chat.
+function sectionBlock(t, view, zone, [head, ...rest]) {
+  const drawn = (rows) => rows.map((row) => ROW_VIEWS[row.kind](t, row, view));
+  const block = dropZone(t, view, zone).children(drawn([head]));
+  if (head.kind !== "project" || rest.length === 0) return block.children(drawn(rest));
+  return block.child(v_flex().gap(2).pb(4).ml(INSET + 7).border_l_1().border_color(t.border).children(drawn(rest)));
+}
+
+// GPUI takes colours only as values; an unlit zone keeps its border's room so nothing shifts.
+const TRANSPARENT = "#00000000";
+
+function dropZone(t, view, zone) {
+  const lit = view.drag?.moving && view.drag.over === zone;
+  return v_flex().id(`tree-zone-${zone}`).gap(2).flex_none().rounded(6).border_1().border_color(lit ? t.accent : TRANSPARENT)
+    .on_mouse_move((event, cx) => view.overZone(zone, event.bounds, cx))
+    .when(lit, (el) => el.bg(t.hover));
+}
+
+// A chat can be dragged onto a project, or right-clicked for the same moves.
+function movable(view, row, element) {
+  return element
+    .on_mouse_down("left", (event) => view.press(row, event))
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openProjectMenu(chatMenu(row)); })
+    .when(view.drag?.moving && view.drag.row.key === row.key, (el) => el.opacity(0.5));
+}
+
+function chatMenu(row) {
+  if (!row.chat) return { menu: "running", chat: chatOfAgent(row.agent), projectId: null };
+  return { menu: row.agent ? "running" : "ended", chat: row.chat, projectId: row.projectId };
+}
+
+// The section's title, and the way to a new project, started where you are.
+function projectsHeader(t, view) {
+  return h_flex().h(20).mt(10).pl(INSET).pr(INSET - 4).gap(8).flex_none().items_center()
+    .child(div().flex_none().text_size(11).font_medium().text_color(t.dim).child("Projects"))
     .child(div().flex_1().h(1).bg(t.border))
-    .child(iconButton(t, `tree-new-space-${row.name}`, `New space on ${row.name}`)
-      .on_click(() => run("space.new", { machine: row.name }))
+    .child(iconButton(t, "tree-new-project", "New project")
+      .on_click((_e, cx) => { cx.stop_propagation(); askProjectName({ ask: "new-project" }); })
       .child(svg(`${ICONS}/plus.svg`).size(11).text_color(t.dim)));
 }
 
-// t3code's project folder: a shelf header with a chevron and its checkout's commits ahead of and
-// behind main; closed, it counts what it hides and shows the most urgent of them as a dot.
-function folderRow(t, row, view) {
+// A project's header is its main chat: its status where an agent's is, the project's name, and,
+// folded, what it hides; + starts another chat in it. A click opens it, closing the one open, and
+// lands on its main chat; the chevron only opens or closes it.
+function projectRow(t, row, view) {
   const toggle = (_e, cx) => {
     cx.stop_propagation();
-    if (row.closed) view.closedFolders.delete(row.space.id);
-    else view.closedFolders.add(row.space.id);
+    view.openProject = row.closed ? row.project.id : null;
     cx.notify();
   };
-  return rowSurface(t, row, h_flex().h(32).mt(8).pl(INSET).pr(INSET - 4).gap(10).items_center())
-    .child(spaceTile(t, row.space, 16))
-    .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_medium()
-      .text_color(row.focused ? t.foreground : t.muted).child(row.space.name))
-    .when(Boolean(row.drift), (el) => el.child(driftMark(t, row)))
-    .when(Boolean(row.dot), (el) => el.child(div().size(6).flex_none().rounded(3).bg(t[STATUS[row.dot].color])))
-    .when(row.hiddenCount > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(row.hiddenCount))))
-    .child(h_flex().id(`tree-chevron-${row.space.id}`).size(20).flex_none().rounded(4).items_center().justify_center()
+  const open = (_e, cx) => {
+    if (justDragged()) return;
+    view.openProject = row.project.id;
+    land(row);
+    cx.notify();
+  };
+  return h_flex().id(`tree-${row.key}`).h(32).mt(6).pl(INSET).pr(INSET - 4).gap(10).flex_none().items_center().cursor_pointer()
+    .when(row.here, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click(open)
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openProjectMenu({ menu: "project", projectId: row.project.id }); })
+    .tooltip(row.agent ? `${row.project.name} · main chat: ${agentTitle(row.agent)}` : `${row.project.name} · ${row.chat ? "click to resume its main chat" : "click to start its main chat"}`)
+    .child(row.agent ? agentIcon(t, row) : h_flex().w(16).flex_none().justify_center().child(endedMark(t)))
+    .child(div().flex_1().min_w(0).truncate().text_size(TITLE_SIZE).font_semibold().text_color(row.agent ? t.foreground : t.muted).child(row.project.name))
+    .when(Boolean(row.folded), (el) => el.child(foldedMark(t, row.folded)))
+    .when(row.ports.length > 0, (el) => el.child(portsMark(t, row)))
+    .child(iconButton(t, `tree-new-chat-${row.project.id}`, "New chat in this project")
+      .on_click((_e, cx) => { cx.stop_propagation(); askChatIn(row.project.id); })
+      .child(svg(`${ICONS}/plus.svg`).size(11).text_color(t.dim)))
+    .child(h_flex().id(`tree-project-chevron-${row.project.id}`).size(20).flex_none().rounded(4).items_center().justify_center()
       .hover((s) => s.bg(t.input)).on_click(toggle)
       .child(svg(`${ICONS}/${row.closed ? "chevron-right" : "chevron-down"}.svg`).size(12).text_color(t.dim)));
 }
 
-// An agent: its status in the folder tile's column, where the collapsed sidebar draws it, then
-// its title and its time. Its checkout's line above says the branch and the rest.
-function agentRow(t, row, cacheExpiresAt) {
-  const { agent } = row;
-  const recedes = agent.status === "idle" && !row.here;
-  return rowSurface(t, row, h_flex().h(28).px(INSET).gap(10).items_center())
-    .child(agentIcon(t, row))
-    .child(div().id(`tree-title-${row.key}`).flex_1().min_w(0).truncate().text_size(TITLE_SIZE)
-      .text_color(recedes ? receded(t) : t.foreground)
-      .tooltip(`${agentTitle(agent)} · ${row.spaceName} › ${agent.tab_name}`)
-      .child(withoutTicket(agentTitle(agent), row.branch)))
-    .when(agent.pinned, (el) => el.child(svg(`${ICONS}/pin.svg`).size(11).flex_none().text_color(t.dim)))
-    .child(statusTime(t, agent, cacheExpiresAt));
+// A chat whose Claude has ended: dim, with the title it last had and where it ran; a click brings it back.
+// A space with no agent in it: its name, its machine and folder; a click goes there.
+function shellRow(t, row) {
+  return rowSurface(t, row, chatLine())
+    .child(h_flex().w(16).flex_none().justify_center().child(svg(`${ICONS}/terminal.svg`).size(13).text_color(t.dim)))
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().h(22).truncate().text_size(TITLE_SIZE).text_color(receded(t)).child(row.name))
+      .child(h_flex().h(18).child(machineAnd(t, row.machine, null, [row.folder]))));
 }
 
+function endedChatRow(t, row) {
+  return rowSurface(t, row, chatLine())
+    .tooltip(`${row.chat.title} · ended · click to resume`)
+    .child(h_flex().w(16).flex_none().justify_center().child(endedMark(t)))
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().h(22).truncate().text_size(TITLE_SIZE).text_color(t.dim).child(row.chat.title))
+      .child(h_flex().h(18).child(placeLine(t, { machine: row.chat.machine, chat: row.chat }))));
+}
+
+// A chat's line, inset from the sidebar's edges with rounded corners as Linear's list rows, its
+// text still at the sidebar's inset.
+function chatLine() {
+  return h_flex().h(CHAT_HEIGHT).mx(ROW_INSET).px(INSET - ROW_INSET).gap(10).items_center().rounded(6);
+}
+
+const ROW_INSET = 6;
+
+function toggleStateHeading(view, row) {
+  if (view.toggledStates.has(row.key)) view.toggledStates.delete(row.key);
+  else view.toggledStates.add(row.key);
+}
+
+// A state's heading as Claude desktop's, drawn as Linear's list headings: no mark (its chats show
+// theirs), its name from the icons' column so it stands apart from the titles, and its count and
+// chevron in the chevrons' column, as wide as a chat's line. A click folds it.
+function stateRow(t, row, view) {
+  const toggle = (_e, cx) => {
+    toggleStateHeading(view, row);
+    cx.notify();
+  };
+  return h_flex().id(`tree-${row.key}`).h(28).mt(8).mx(ROW_INSET).pl(INSET - ROW_INSET).pr(INSET - ROW_INSET - 4).gap(8)
+    .flex_none().items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(toggle)
+    .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.muted).child(row.label))
+    .child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(row.count)))
+    .child(h_flex().size(20).flex_none().items_center().justify_center()
+      .child(svg(`${ICONS}/${row.closed ? "chevron-right" : "chevron-down"}.svg`).size(12).text_color(t.dim)));
+}
+
+const FOLDED_MARKS = {
+  blocked: { color: "blocked", mark: (t) => div().size(6).rounded(3).bg(t.blocked) },
+  working: { color: "working", mark: (t) => div().size(6).rounded(3).bg(t.working) },
+  done: { color: "done", mark: (t) => svg(`${ICONS}/circle-check.svg`).size(11).text_color(t.done) },
+};
+
+// What a folded section hides: its most pressing state's mark and how many chats are in it.
+function foldedMark(t, folded) {
+  const look = FOLDED_MARKS[folded.state];
+  return h_flex().id(`tree-folded-${folded.state}`).flex_none().gap(4).items_center().tooltip(folded.label)
+    .child(look.mark(t))
+    .child(div().text_size(11.5).text_color(t[look.color]).child(String(folded.count)));
+}
+
+// The Claudes in no project, under a heading as the projects' own: its name and a rule to the edge,
+// set well apart from the projects above. A click folds it; folded, it says what waits.
+function looseRow(t, row, view) {
+  const toggle = (_e, cx) => {
+    view.noProjectClosed = !row.closed;
+    cx.notify();
+  };
+  return h_flex().id("tree-no-project").h(20).mt(24).pl(INSET).pr(INSET - 4).gap(8).flex_none().items_center()
+    .cursor_pointer().on_click(toggle)
+    .child(div().flex_none().text_size(11).font_medium().text_color(t.dim).child("No project"))
+    .child(div().flex_1().h(1).bg(t.border))
+    .when(Boolean(row.folded), (el) => el.child(foldedMark(t, row.folded)))
+    .child(iconButton(t, "tree-new-loose-chat", "New chat in no project")
+      .on_click((_e, cx) => { cx.stop_propagation(); askLooseChat(); })
+      .child(svg(`${ICONS}/plus.svg`).size(11).text_color(t.dim)))
+    .child(iconButton(t, "tree-no-project-chevron", row.closed ? "Show" : "Hide")
+      .child(svg(`${ICONS}/${row.closed ? "chevron-right" : "chevron-down"}.svg`).size(11).text_color(t.dim)));
+}
+
+function endedMark(t) {
+  return div().size(8).rounded(4).border(1).border_color(t.dim);
+}
+
+// A chat: its status, title and time, and under them where it runs with its pull request,
+// uncommitted changes and ports.
+function agentRow(t, row, cacheExpiresAt) {
+  const { agent } = row;
+  const recedes = row.state === "idle" && !row.here;
+  return rowSurface(t, row, chatLine())
+    .child(agentIcon(t, row))
+    .child(v_flex().flex_1().min_w(0)
+      .child(h_flex().h(22).gap(8).items_center()
+        .child(div().id(`tree-title-${row.key}`).flex_1().min_w(0).truncate().text_size(TITLE_SIZE)
+          .text_color(recedes ? receded(t) : t.foreground)
+          .tooltip(`${agentTitle(agent)} · ${row.spaceName} › ${agent.tab_name}`)
+          .child(withoutTicket(agentTitle(agent), row.branch)))
+        .when(agent.pinned, (el) => el.child(svg(`${ICONS}/pin.svg`).size(11).flex_none().text_color(t.dim)))
+        .child(statusTime(t, agent, cacheExpiresAt)))
+      .child(h_flex().h(18).gap(8).items_center()
+        .child(placeLine(t, row))
+        .child(h_flex().flex_none().gap(1).mr(-4)
+          .when(Boolean(row.pullRequest), (el) => el.child(pullRequestMark(t, row)))
+          .when(Boolean(row.changes), (el) => el.child(changesMark(t, row)))
+          .when(row.ports.length > 0, (el) => el.child(portsMark(t, row))))));
+}
+
+// A chat's title and its place line, with no gap between them.
+const CHAT_HEIGHT = 44;
+
+// Where a chat runs, "devbox · pickitoo · ENG-7284": its machine in the machine's colour, its
+// repository, and its ticket off the default branch. An ended chat says the folder it ran in.
+function placeLine(t, row) {
+  const work = row.branch && !DEFAULT_BRANCHES.includes(row.branch) ? ticketOf(row.branch) : null;
+  const where = row.repo ?? row.chat?.folder.split("/").pop();
+  return machineAnd(t, row.machine, where, [work]);
+}
+
+// "devbox · pickitoo · …": the machine and the repository each in its colour, then the rest dim.
+function machineAnd(t, machine, repo, rest) {
+  return h_flex().flex_1().min_w(0).text_size(META_SIZE)
+    .child(div().flex_none().text_color(machineColor(machine)).child(machine ?? LOCAL))
+    .when(Boolean(repo), (el) => el.child(div().min_w(0).truncate().text_color(repoColor(repo)).child(` · ${repo}`)))
+    .child(div().min_w(0).truncate().text_color(t.dim).child(rest.filter(Boolean).map((part) => ` · ${part}`).join("")));
+}
+
+const LOCAL = "local";
+const DEFAULT_BRANCHES = ["main", "master"];
+
+// A chat's state; a ready one's check is the button that says you have reviewed it.
 function agentIcon(t, row) {
-  return h_flex().id(`tree-icon-${row.key}`).w(16).flex_none().justify_center()
-    .tooltip(bubbleTooltip(row.agent))
-    .child(BUBBLE_ICONS[row.agent.status](t, row.here));
+  const icon = h_flex().id(`tree-icon-${row.key}`).w(16).flex_none().justify_center()
+    .child(BUBBLE_ICONS[row.state](t, row.here));
+  if (row.state !== "done") return icon.tooltip(bubbleTooltip(row.agent, row.state));
+  return icon.h(20).rounded(4).cursor_pointer().hover((s) => s.bg(t.input)).tooltip(`${agentTitle(row.agent)} · Ready for review · click when reviewed`)
+    .on_click((_e, cx) => { cx.stop_propagation(); dismissReady(row.agent.address); cx.notify(); });
 }
 
 // How long a working agent has worked; an idle one says nothing, its icon is enough.
@@ -334,60 +790,20 @@ function cacheMark(t, agent, minutes) {
     .child(div().child(`${minutes}m`));
 }
 
-// An agent's session no space shows: its status, name and folder; a click gives it a space.
+// An agent's session no space shows: its status, name (dim only while idle, as a chat's) and
+// folder; a click gives it a space.
 function sessionRow(t, row) {
-  return h_flex().id(`tree-${row.key}`).flex_none().py(5).px(INSET).gap(10).items_center().cursor_pointer()
+  return chatLine().id(`tree-${row.key}`).flex_none().cursor_pointer()
     .hover((s) => s.bg(t.hover)).tooltip(SESSION_TOOLTIP).on_click(() => giveSpace(row))
-    .child(h_flex().w(16).flex_none().justify_center().child(BUBBLE_ICONS[row.status](t, false)))
+    .child(h_flex().w(16).flex_none().justify_center().child(BUBBLE_ICONS[row.state](t, false)))
     .child(v_flex().flex_1().min_w(0)
-      .child(div().h(22).truncate().text_size(TITLE_SIZE).text_color(receded(t)).child(row.name))
-      .child(div().h(18).truncate().text_size(META_SIZE).text_color(t.dim).child(`${row.folder} · no tab yet`)));
+      .child(div().h(22).truncate().text_size(TITLE_SIZE).text_color(row.state === "idle" ? receded(t) : t.foreground).child(row.name))
+      .child(h_flex().h(18).gap(8).items_center()
+        .child(machineAnd(t, row.machine, null, [row.folder, "no tab yet"]))
+        .when(row.ports.length > 0, (el) => el.child(portsMark(t, row)))));
 }
 
 const SESSION_TOOLTIP = "Started without a tab · click to give it a space";
-
-// Herdr shows a terminal labelled with a space and a tab on its machine, and makes the ones it
-// doesn't know: a new space in the session's folder. terminal.keep can't, from another machine's space.
-function giveSpace(row) {
-  exec("hc", ["label", row.terminal, `herdr.space=sp${newId()}`, `herdr.tab=tb${newId()}`], { on: row.machine });
-}
-
-// 32 hex digits, as Herdr's own space and tab ids.
-function newId() {
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-}
-
-// A checkout's line, over its agents: the branch icon in the folder tile's column, one name for
-// the work (its ticket, else its branch's last segment; its pull request's title on hover), and icons
-// whose colour says the state and whose hover says the detail: the pull request, uncommitted
-// changes, a globe when its servers listen on ports, and the way to its terminals.
-function checkoutRow(t, row) {
-  return rowSurface(t, row, h_flex().h(22).mt(12).px(INSET).gap(10).items_center().text_size(META_SIZE).text_color(t.dim))
-    .child(h_flex().w(16).flex_none().justify_center()
-      .child(svg(`${ICONS}/${row.worktree ? "git-branch" : "branch"}.svg`).size(12).text_color(lit(t, row.here))))
-    .child(workName(t, row))
-    .child(h_flex().flex_none().gap(1).mr(-4)
-      .when(Boolean(row.pullRequest), (el) => el.child(pullRequestMark(t, row)))
-      .when(Boolean(row.changes), (el) => el.child(changesMark(t, row)))
-      .when(row.ports.length > 0, (el) => el.child(portsMark(t, row)))
-      .child(shellMark(t, row)));
-}
-
-// The way to a real terminal from every checkout: lit while you are in one of the checkout's shells,
-// dim when it has none yet. A click steps to the next shell, or opens the first.
-function shellMark(t, row) {
-  const names = row.shells.map((shell) => shell.name).join(", ");
-  const color = row.here ? t.foreground : row.shells.length > 0 ? t.muted : t.dim;
-  return iconButton(t, `tree-shell-${row.key}`, row.shells.length > 0 ? `Terminal · ${names}` : "Open a terminal here")
-    .on_click((_e, cx) => { cx.stop_propagation(); openShell(row); })
-    .child(svg("mods/tree/terminal.svg").size(11).text_color(color));
-}
-
-function openShell(row) {
-  if (row.shells.length === 0) return run("tab.new", { space: row.spaceId, folder: row.top ?? undefined });
-  const at = row.shells.findIndex((shell) => shell.focused);
-  run("pane.focus", { pane: row.shells[(at + 1) % row.shells.length].pane });
-}
 
 // An icon's hit box: wider than the icon and lit on hover. Themes paint hover, selected and border
 // alike, so the row's own hover hides them; input is a step lighter. The trailing -4px margin lines
@@ -397,48 +813,16 @@ function iconButton(t, id, tooltip) {
     .hover((s) => s.bg(t.input)).tooltip(tooltip);
 }
 
-// Text lit the same way; its padding is pulled back out so the text stays where it was.
-function textButton(t, id, tooltip) {
-  return h_flex().id(id).h(18).px(4).mx(-4).rounded(4).items_center().cursor_pointer()
-    .hover((s) => s.bg(t.input)).tooltip(tooltip);
-}
-
-// The ticket opens its Linear issue when the pull request links one, else a click copies the
-// branch. Only the text takes the click; the space after it still lands on the row.
-function workName(t, row) {
-  const line = h_flex().flex_1().min_w(0);
-  if (!row.branch) return line.child(div().truncate().child(row.name));
-  const issue = row.pullRequest?.issue;
-  const name = (tooltip) => textButton(t, `tree-name-${row.key}`, tooltip).min_w(0).text_color(t.muted)
-    .child(div().truncate().child(ticketOf(row.branch)));
-  const facts = [row.pullRequest?.title, row.branch].filter(Boolean).join(" · ");
-  if (issue) return line.child(name(`${facts} · open ${issue.id} in Linear`).on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(issue.url); }));
-  return line.child(name(`${facts} · click to copy`).on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(row.branch); }));
-}
-
 // One icon in its state's colour, red while checks fail; it opens where the pull request is
-// reviewed: Linear's review when the repo is wired to it, else GitHub.
+// reviewed (openReview).
 function pullRequestMark(t, row) {
-  const { number, state, url, review, checks } = row.pullRequest;
+  const { number, state, review, checks } = row.pullRequest;
   const color = checks === "failing" ? t.ansi1 : t[PULL_REQUEST_COLORS[state]] ?? t.dim;
-  const facts = [`#${number} ${state}`, checks ? `checks ${checks}` : null, `open in ${review ? "Linear" : "GitHub"}`];
+  const facts = [`#${number} ${state}`, checks ? `checks ${checks}` : null, review ? "open in Linear" : null];
   return iconButton(t, `tree-pr-${row.key}`, facts.filter(Boolean).join(" · "))
-    .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(review ?? url); })
+    .on_click((_e, cx) => { cx.stop_propagation(); openReview(cx, row.machine ?? null, row.pullRequest); })
     .child(svg("mods/tree/git-pull-request.svg").size(11).text_color(color));
 }
-
-// ↑3 ↓12 as herdr's git_status, each side only when it has commits: ahead of main, behind it.
-// A click opens lazygit in the space, as ctrl+\ g does there.
-function driftMark(t, row) {
-  const { ahead, behind } = row.drift;
-  const sides = [ahead ? `↑${ahead}` : null, behind ? `↓${behind}` : null].filter(Boolean);
-  const facts = [ahead ? `${ahead} ahead of main` : null, behind ? `${behind} behind` : null, "as of the last fetch", LAZYGIT_TOOLTIP];
-  return textButton(t, `tree-drift-${row.key}`, facts.filter(Boolean).join(" · ")).flex_none().text_size(11.5).text_color(t.muted)
-    .on_click((_e, cx) => { cx.stop_propagation(); land(row); run("keys.lazygit"); })
-    .child(sides.join(" "));
-}
-
-const LAZYGIT_TOOLTIP = "lazygit  ⌃\\ g";
 
 // One globe however many ports; a click lists them at the pointer (the ports mod, sized by its
 // 31px rows and 5px padding), each opening on localhost.
@@ -516,7 +900,7 @@ function rowSurface(t, row, element) {
   return element.id(`tree-${row.key}`).flex_none().cursor_pointer()
     .when(row.here, (el) => el.bg(t.selected))
     .hover((s) => s.bg(t.hover))
-    .on_click(() => land(row));
+    .on_click(() => { if (!justDragged()) land(row); });
 }
 
 // t3code's status slot: what needs a look as its icon in its colour (the word on hover), with how
@@ -524,7 +908,7 @@ function rowSurface(t, row, element) {
 const STATUS = {
   working: { label: "Working", color: "working", icon: null },
   blocked: { label: "Needs you", color: "blocked", icon: null },
-  done: { label: "Done", color: "done", icon: "circle-check.svg" },
+  done: { label: "Ready for review", color: "done", icon: "circle-check.svg" },
 };
 
 // A terminal's braille spinner lying flat, a raised block sliding along three cells, its frames
@@ -572,19 +956,10 @@ function tabOf(agent) {
   return spaces().flatMap((s) => s.tabs).find((x) => x.id === agent.tab);
 }
 
-function age(since) {
-  const minutes = Math.floor((Date.now() - since) / 60000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`;
-  return `${Math.floor(minutes / (60 * 24))}d`;
-}
-
 const PULL_REQUEST_COLORS = { open: "ansi2", draft: "dim", merged: "ansi5", closed: "ansi1" };
 
-// herdr's compact sidebar: the expanded one's rows as one icon each, a project as its tile, an
-// agent as its status, a worktree or checkout as a branch; every icon one size and the focused
-// row lit full width.
+// herdr's compact sidebar: the expanded one's chats as one icon each, their status, under a rule
+// per section; every icon one size and the focused row lit full width.
 function collapsedView(tree) {
   const t = theme();
   return v_flex().id("tree-collapsed").size_full().pt(4).pb(8).overflow_y_scrollbar()
@@ -594,33 +969,33 @@ function collapsedView(tree) {
 const COLLAPSED_ICON_SIZE = 20;
 
 const COLLAPSED_ICONS = {
-  folder: (t, row) => collapsedTile(t, row),
-  agent: (t, row) => BUBBLE_ICONS[row.agent.status](t, row.here),
-  checkout: (t, row) => svg(`${ICONS}/${row.worktree ? "git-branch" : "branch"}.svg`).size(16).text_color(lit(t, row.here)),
+  project: (t, row) => (row.agent ? BUBBLE_ICONS[row.state](t, row.here) : endedMark(t)),
+  chat: (t) => endedMark(t),
+  agent: (t, row) => BUBBLE_ICONS[row.state](t, row.here),
 };
 
 const COLLAPSED_TOOLTIPS = {
-  folder: (row) => row.space.name,
-  agent: (row) => bubbleTooltip(row.agent),
-  checkout: (row) => (row.branch ? `${row.name} · ${row.branch}` : row.name),
+  project: (row) => row.project.name,
+  chat: (row) => `${row.chat.title} · ended · click to resume`,
+  agent: (row) => bubbleTooltip(row.agent, row.state),
 };
 
-// Another machine's folders start under a rule; its name is a column too narrow for.
-function collapsedMachine(t) {
+// A section starts under a rule; its name is a column too narrow for. Its states go unsaid: the icons are them.
+function collapsedRule(t) {
   return div().flex_none().h(1).mx(8).mt(12).bg(t.border);
 }
 
-const COLLAPSED_VIEWS = { machine: collapsedMachine, folder: collapsedRow, agent: collapsedRow, checkout: collapsedRow, session: collapsedSession };
+const COLLAPSED_VIEWS = { projects: collapsedRule, loose: collapsedRule, state: () => div(), agent: collapsedRow, session: collapsedSession, project: collapsedRow, chat: collapsedRow, shell: () => div() };
 
 function collapsedSession(t, row) {
   return h_flex().id(`tree-collapsed-${row.key}`).w_full().h(28).flex_none().items_center().justify_center().cursor_pointer()
     .tooltip(`${row.name} · ${SESSION_TOOLTIP}`).hover((s) => s.bg(t.hover)).on_click(() => giveSpace(row))
-    .child(h_flex().size(COLLAPSED_ICON_SIZE).items_center().justify_center().child(BUBBLE_ICONS[row.status](t, false)));
+    .child(h_flex().size(COLLAPSED_ICON_SIZE).items_center().justify_center().child(BUBBLE_ICONS[row.state](t, false)));
 }
 
 function collapsedRow(t, row) {
   return h_flex().id(`tree-collapsed-${row.key}`).w_full().h(28).flex_none().items_center().justify_center().cursor_pointer()
-    .when(row.kind === "folder", (el) => el.mt(8))
+    .when(row.kind === "project", (el) => el.mt(8))
     .tooltip(COLLAPSED_TOOLTIPS[row.kind](row))
     .when(row.here, (el) => el.bg(t.selected))
     .hover((s) => s.bg(t.hover))
@@ -628,16 +1003,8 @@ function collapsedRow(t, row) {
     .child(h_flex().size(COLLAPSED_ICON_SIZE).items_center().justify_center().child(COLLAPSED_ICONS[row.kind](t, row)));
 }
 
-// A closed folder hides its agents, so its tile carries the most urgent of them as a corner dot.
-function collapsedTile(t, folder) {
-  return div().relative()
-    .child(spaceTile(t, folder.space, COLLAPSED_ICON_SIZE))
-    .when(Boolean(folder.dot), (el) => el.child(
-      div().absolute().right(-3).top(-3).size(8).rounded(4).border(2).border_color(t.chrome).bg(t[STATUS[folder.dot]?.color])));
-}
-
-function bubbleTooltip(agent) {
-  const status = STATUS[agent.status];
+function bubbleTooltip(agent, state) {
+  const status = STATUS[state];
   return status ? `${agentTitle(agent)} · ${status.label}` : agentTitle(agent);
 }
 
@@ -652,11 +1019,6 @@ const BUBBLE_ICONS = {
   done: (t) => svg(`${ICONS}/circle-check.svg`).size(16).text_color(t.done),
   idle: (t, here) => div().text_size(11).text_color(lit(t, here)).child(SPINNER_AT_REST),
 };
-
-function spaceTile(t, space, size) {
-  return h_flex().size(size).flex_none().bg(spaceColor(t, space)).items_center().justify_center()
-    .text_size(size * 0.55).font_bold().text_color("#ffffff").child([...space.name][0]?.toUpperCase() ?? "?");
-}
 
 // A label with its shortcut as bound now (keys.json), e.g. "Settings  ⌘,"; herdr's old status bar
 // read the palette key the same way. Mods can't share files, so the tree, tab bar and top row each
@@ -678,4 +1040,18 @@ function receded(t) {
 // Timers keep running while the window is hidden (herdr 0.1.18); polling then only costs CPU.
 function windowShown() {
   return window()?.visible !== false;
+}
+
+const FINISHED_PULL_REQUESTS = ["merged", "closed"];
+
+// Remembered pull requests not yet merged or closed, asked of gh on their chat's machine.
+function openRememberedPullRequests() {
+  const chats = savedProjects().flatMap((project) => project.chats);
+  return chats.flatMap((chat) => (chat.pullRequests ?? []).filter((pr) => pr.state === "open" || pr.state === "draft").map((pr) => ({ machine: chat.machine ?? null, url: pr.url })));
+}
+
+// "papulab/t4s" runs on papulab; "t4s" here.
+function machineOfAddress(address) {
+  const [, machine = null] = address.split("/").reverse();
+  return machine;
 }

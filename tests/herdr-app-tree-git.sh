@@ -48,7 +48,7 @@ const { askFirstPrompts } = await import("$tree/prompts.js");
 
 const folders = Array.from({ length: 40 }, (_, i) => ({ machine: "devbox", folder: "/w/" + i }));
 const git = new Git();
-await git.refresh(folders, []);
+await git.refresh(folders, [], []);
 const unknown = folders.filter((f) => !git.checkout("devbox", f.folder));
 if (unknown.length > 0) {
   console.error("FAIL:", unknown.length, "of 40 folders asked about at once had no checkout, wanted every one answered");
@@ -60,7 +60,7 @@ const realNow = Date.now;
 const askAgainAs = async (answer, minutesOn) => {
   state.git = answer;
   Date.now = () => realNow() + minutesOn * 60000;
-  await git.refresh([folders[0]], []);
+  await git.refresh([folders[0]], [], []);
 };
 await askAgainAs("refused", 1);
 if (git.checkout("devbox", "/w/0")?.branch !== "main") {

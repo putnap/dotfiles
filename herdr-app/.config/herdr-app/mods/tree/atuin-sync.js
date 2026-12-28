@@ -49,12 +49,13 @@ const RESTORE = String.raw`ssh -o BatchMode=yes "$1" "umask 077; mkdir -p \"\$(d
 const BACKFILL = "atuin daemon restart >/dev/null 2>&1; atuin threads import >/dev/null 2>&1; atuin sync >/dev/null 2>&1";
 
 /** One round: restores missing keys, then returns each problem: a key that stays the same while it
- *  lasts, and its line ("devbox: …"). */
+ *  lasts, and its line ("devbox: …"). Null when the round couldn't finish (atuin busy past exec's
+ *  30 s): that says nothing about the sync, so the last answer stands. */
 export async function checkAtuinSync() {
   try {
     return await checkEveryMachine();
-  } catch (error) {
-    return [problem("this Mac", "check", `the sync check itself failed: ${error?.message ?? error}`)];
+  } catch {
+    return null;
   }
 }
 

@@ -37,7 +37,7 @@ const probeOut = (r) => [
 
 let mac, box, onMac, calls;
 globalThis.listed = { machines: [{ name: "devbox", target: "devbox", via: false }] };
-globalThis.exec = async (command, args, options = {}) => {
+const answering = globalThis.exec = async (command, args, options = {}) => {
   calls.push({ command, args, on: options.on ?? null });
   const on = options.on ?? null;
   if (args[0] === "-c" && args[1].startsWith("ssh")) { box.key = "memory"; box.sum = mac.sum; return { code: 0, stdout: "", stderr: "" }; }
@@ -101,6 +101,9 @@ globalThis.listed = { machines: [{ name: "devbox", target: "devbox", via: false 
 
 fresh(); globalThis.exec = async () => { throw new Error("unreachable"); };
 assert.deepEqual(await texts(), ["this Mac: atuin doesn't answer (atuin info)"]);
+
+fresh(); { globalThis.exec = async (command, args, options) => (String(args[1]).includes("for id;") ? Promise.reject(new Error("sh took longer than 30 s")) : answering(command, args, options)); }
+assert.equal(await checkAtuinSync(), null, "a round that can't finish says nothing, rather than that the sync is broken");
 
 const p = (key, text) => ({ key, text });
 globalThis.toasts = [];

@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# herdr-app's tree (mods/tree/model.js) groups spaces into one folder per repository and draws
-# every checkout the same way: one line for the checkout, then its agents as rows under it. A
-# worktree two spaces work in is one checkout, and the main checkout's comes first. Tabs and
-# shells are never rows: a checkout's line carries its shells, one a tab, by the tab's name, and
-# lands on the first. The walk stops on agents, and on a checkout only when it has none. The
-# shell key steps from an agent through its checkout's shells and back to the agent it left; a
-# checkout with no shell gets a new tab, and one with no agent goes round its shells.
-# A space on another machine is a folder of its own under a row naming that machine, even at the
-# same path as a local repository, and its agent in the inbox says which machine it is on. A
-# machine with no space yet still has its row, which is where one is opened from. An agent goes by
-# the name a person gave its pane or tab, else by what it was first asked when it has no title of
-# its own, else by its terminal's title. Every live agent no tab shows (hc run, even by another
-# agent) has a row right under whoever started it, on any machine, else last on its machine; a
-# shell, a server, a finished one and one Herdr shows have none.
+# herdr-app's sidebar (mods/tree/model.js) with no projects: every Claude is in "No project",
+# grouped by state as Claude desktop's (Needs input, Working, ...), the newest first in each, and
+# says its machine, repository and branch itself; repositories are no rows. A Claude no tab shows
+# (hc run, even by another agent) is listed too; a shell, a server and a finished one aren't.
+# Worktree spaces still take their repository's colour (folderOf). The shell key steps from an
+# agent through its checkout's shells and back to the agent it left; a checkout with no shell gets
+# a new tab, and one with no agent goes round its shells. An agent goes by the name a person gave
+# its pane or tab, else by what it was first asked when it has no title of its own, else by its
+# terminal's title, and its machine in the inbox.
 # Runs the model in node with the "herdr" module stubbed by the spaces and panes below.
 set -euo pipefail
 dotfiles=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -28,6 +23,8 @@ export const focused = () => state.focused ?? null;
 export const machines = () => state.machines;
 export const terminals = () => state.terminals;
 export const exec = async () => ({ code: 1, stdout: "", stderr: "" });
+export const shared = () => null;
+export const setShared = () => null;
 STUB
 cat > "$scratch/test.mjs" <<TEST
 import { registerHooks } from "node:module";
@@ -43,7 +40,7 @@ globalThis.herdrState = {
   // main: a shell in js and an agent in the refactor worktree; goLive: made in js-go-live, its shell now in js; wt: a worktree's agent.
   // The lab's tab and the review agent's pane were named by hand.
   // main's second tab runs a script in the refactor worktree, beside the agent of its first tab.
-  spaces: [{ ...space("main", js, "t-main"), tabs: [{ id: "t-main" }, { id: "t-script", name: "Cleanup" }] }, space("goLive", goLive, "t-go"), space("wt", unmakaronin, "t-wt"), space("review", review, "t-rv"), space("solo", other, "t-solo"), space("solo2", other, "t-solo2"), { ...space("lab", js, "t-lab", "lab"), tabs: [{ id: "t-lab", name: "JIT", named: true }] }],
+  spaces: [{ ...space("main", js, "t-main"), tabs: [{ id: "t-main" }, { id: "t-script", name: "Cleanup" }] }, space("goLive", goLive, "t-go"), { ...space("wt", unmakaronin, "t-wt"), tabs: [{ id: "t-wt", changed_at: 200 }] }, { ...space("review", review, "t-rv"), tabs: [{ id: "t-rv", changed_at: 100 }] }, space("solo", other, "t-solo"), space("solo2", other, "t-solo2"), { ...space("lab", js, "t-lab", "lab"), tabs: [{ id: "t-lab", name: "JIT", named: true }] }],
   panes: [
     { pane: "p0", tab: "t-main", terminal: "t0", cwd: js },
     { pane: "p1", tab: "t-main", terminal: "t1", cwd: refactor },
@@ -77,25 +74,43 @@ globalThis.herdrState = {
   ],
 };
 const checkouts = {
-  [js]: { top: js, repo: js, linked: false, branch: "main" },
-  [refactor]: { top: refactor, repo: js, linked: true, branch: "refactor" },
-  [goLive]: { top: goLive, repo: js, linked: true, branch: "go-live" },
-  [unmakaronin]: { top: unmakaronin, repo: js, linked: true, branch: "unmakaronin" },
-  [other]: { top: other, repo: other, linked: false, branch: "main" },
-  [review]: { top: review, repo: js, linked: true, branch: "review" },
+  [js]: { top: js, repo: js + "/.git", linked: false, branch: "main" },
+  [refactor]: { top: refactor, repo: js + "/.git", linked: true, branch: "eng-5-refactor" },
+  [goLive]: { top: goLive, repo: js + "/.git", linked: true, branch: "go-live" },
+  [unmakaronin]: { top: unmakaronin, repo: js + "/.git", linked: true, branch: "unmakaronin" },
+  [other]: { top: other, repo: other + "/.git", linked: false, branch: "main" },
+  [review]: { top: review, repo: js + "/.git", linked: true, branch: "review" },
 };
 const git = { checkout: (_m, folder) => checkouts[folder] ?? null, pullRequest: () => null };
 const { buildTree } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
-const tree = buildTree(git, new Set(), { "lab/t6": "never shown", t3: "fix the sync" });
-const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind === "checkout" ? "checkout " + r.key.split(":").pop() : r.kind + " " + (r.space?.id ?? r.name));
-const want = ["folder main", "checkout /p/js", "checkout /p/js-refactor", "agent t1", "session t22", "agent t5", "checkout /p/js-unmakaronin", "agent t3", "checkout /p/js-review", "folder solo", "checkout /p/other", "agent t10", "session Claude Code", "machine lab", "folder lab", "checkout /p/js", "agent lab/t6", "session eng-1-fix", "machine spare"];
-const stops = tree.rows.filter((r) => r.kind === "checkout" && r.stop).map((r) => r.key);
-if (JSON.stringify(stops) !== JSON.stringify(["checkout::/p/js", "checkout::/p/js-review"])) {
-  console.error("FAIL: the walk stops on the checkouts", stops, "wanted only the ones with no agent");
-  process.exit(1);
-}
+const tree = buildTree(git, { "lab/t6": "never shown", t3: "fix the sync" }, [], new Set(), new Set());
+const rows = tree.rows.map((r) => r.kind === "agent" ? "agent " + r.agent.address : r.kind === "session" ? "session " + r.address : r.kind === "state" ? "state " + r.label : r.kind);
+// Its spaces with only shells in them fold under Shells, last.
+const want = ["projects", "loose", "state Needs input", "agent lab/t6", "session t21", "state Working", "agent t3", "agent t5", "agent t1", "agent t10", "session lab/t20", "session t22", "state Shells"];
 if (JSON.stringify(rows) !== JSON.stringify(want)) {
   console.error("FAIL: rows were", rows, "wanted", want);
+  process.exit(1);
+}
+// A new chat's space, its Claude still starting (Herdr doesn't call it an agent yet), isn't a shell.
+const shellCount = (t) => t.rows.find((r) => r.key === "state:out:shell").count;
+const state = globalThis.herdrState;
+state.spaces.push(space("starting", other, "t-start"));
+state.panes.push({ pane: "p30", tab: "t-start", terminal: "t30", cwd: other });
+state.terminals.push({ address: "t30", state: "live", status: null, parent: null, labels: {}, cwd: other, argv: ["zsh", "-lic", 'exec "\$@"', "zsh", "claude"] });
+const startingShells = shellCount(buildTree(git, {}, [], new Set(), new Set()));
+state.spaces.pop(); state.panes.pop(); state.terminals.pop();
+if (startingShells !== shellCount(tree)) {
+  console.error("FAIL: with a Claude starting in a space of its own, Shells counted", startingShells, "wanted", shellCount(tree));
+  process.exit(1);
+}
+const place = (address) => { const r = tree.rows.find((x) => x.agent?.address === address); return [r.machine, r.repo, r.branch]; };
+if (JSON.stringify([place("t1"), place("lab/t6")]) !== JSON.stringify([[null, "js", "eng-5-refactor"], ["lab", "js", "main"]])) {
+  console.error("FAIL: the chats' places were", place("t1"), place("lab/t6"), "wanted each with its machine, repository and branch");
+  process.exit(1);
+}
+const colours = ["goLive", "wt", "review", "solo2", "lab"].map((id) => tree.folderOf[id].id);
+if (JSON.stringify(colours) !== JSON.stringify(["main", "main", "main", "solo", "lab"])) {
+  console.error("FAIL: spaces took the colours of", colours, "wanted a worktree's its repository's, another machine's its own");
   process.exit(1);
 }
 const session = tree.rows.find((r) => r.key === "session:lab/t20");
@@ -104,21 +119,16 @@ if (session.machine !== "lab" || session.terminal !== "t20" || session.folder !=
   console.error("FAIL: the sessions without a tab were", session, failed, "wanted each with its machine, its address there and its folder, an error as blocked");
   process.exit(1);
 }
-const reviewTarget = tree.rows.find((r) => r.key === "checkout::/p/js-review").target;
-if (reviewTarget.pane !== "p4") {
-  console.error("FAIL: the review worktree's row lands on", reviewTarget, "wanted its shell p4");
-  process.exit(1);
-}
-const shellsOf = (key) => tree.rows.find((r) => r.key === key).shells.map((shell) => [shell.pane, shell.name]);
-const shells = [shellsOf("checkout::/p/js"), shellsOf("checkout::/p/js-refactor"), shellsOf("checkout::/p/js-unmakaronin")];
+const shellsOf = (top) => tree.checkouts.find((c) => c.top === top && c.machine === null).shells.map((shell) => [shell.pane, shell.name]);
+const shells = [shellsOf(js), shellsOf(refactor), shellsOf(unmakaronin)];
 const wantShells = [[["p0", "tab 1"], ["p2", "tab 1"]], [["p7", "Cleanup"]], []];
 if (JSON.stringify(shells) !== JSON.stringify(wantShells)) {
   console.error("FAIL: the rows' shells were", JSON.stringify(shells), "wanted", JSON.stringify(wantShells));
   process.exit(1);
 }
-const inbox = tree.inbox.map((r) => [r.agent.address, r.machine]);
-if (JSON.stringify(inbox) !== JSON.stringify([["lab/t6", "lab"]])) {
-  console.error("FAIL: the inbox was", inbox, "wanted the lab's agent with its machine");
+const inbox = tree.inbox.map((r) => [r.agent.address, r.machine, r.target.giveSpace?.address ?? null]);
+if (JSON.stringify(inbox) !== JSON.stringify([["lab/t6", "lab", null], ["t21", null, "t21"]])) {
+  console.error("FAIL: the inbox was", inbox, "wanted the lab's agent with its machine, then the session without a tab waiting on you, a click giving it a space");
   process.exit(1);
 }
 const titles = Object.fromEntries([...tree.rows, ...tree.inbox].filter((r) => r.agent).map((r) => [r.agent.address, r.agent.title]));
@@ -135,19 +145,12 @@ if (JSON.stringify(walked) !== JSON.stringify(["a", "c", "b"])) {
   console.error("FAIL: the walk went", walked, "wanted round to the top, round to the bottom, then the next row");
   process.exit(1);
 }
-// A shell lights its checkout's line, so one press from it reaches the agent under it.
-globalThis.herdrState.focused = { pane: "p9", space: "solo" };
-const fromOwnTab = nextStop(buildTree(git, new Set(), {}).rows, null, 1).key;
-if (fromOwnTab !== "agent:t10") {
-  console.error("FAIL: shift+down from the solo folder's own tab landed on", fromOwnTab, "wanted the agent under its checkout, agent:t10");
-  process.exit(1);
-}
 // The shell key: from an agent to its checkout's shell, from the last shell back to the agent it
 // left, and a new tab in the checkout's folder when it has no shell yet.
 const { shellStop } = await import("$dotfiles/herdr-app/.config/herdr-app/mods/tree/model.js");
 const shellFrom = (pane, leftAgent) => {
   globalThis.herdrState.focused = { pane, space: "main" };
-  return JSON.stringify(shellStop(buildTree(git, new Set(), {}).rows, leftAgent));
+  return JSON.stringify(shellStop(buildTree(git, {}, [], new Set(), new Set()).checkouts, leftAgent));
 };
 const steps = [shellFrom("p1", null), shellFrom("p7", "t5"), shellFrom("p7", null), shellFrom("p3", null), shellFrom("p0", null), shellFrom("p2", null)];
 const wantSteps = ['{"pane":"p7"}', '{"terminal":"t5"}', '{"terminal":"t1"}', '{"newTab":{"space":"wt","folder":"/p/js-unmakaronin"}}', '{"pane":"p2"}', '{"pane":"p0"}'];
@@ -155,6 +158,6 @@ if (JSON.stringify(steps) !== JSON.stringify(wantSteps)) {
   console.error("FAIL: the shell key went", steps, "wanted", wantSteps);
   process.exit(1);
 }
-console.log("ok herdr-app tree folders");
+console.log("ok herdr-app tree no project");
 TEST
 node "$scratch/test.mjs"

@@ -15,7 +15,7 @@ export async function askFirstPrompts(agents) {
 }
 
 // An agent's address says its machine ("devbox/t3p"); none is this computer.
-async function askProcess(agent) {
+export async function askProcess(agent) {
   const [, machine = null] = agent.address.split("/").reverse();
   const shown = await hc(["get", agent.address, "--json"]);
   const pid = shown.code === 0 ? JSON.parse(shown.stdout).foreground?.pid : null;

@@ -13,6 +13,8 @@ const PADDING = 5;
 const FORWARD_SECONDS = 3600;
 // A forward added to a shared ssh connection (ControlMaster) stays for as long as that one lives.
 const OWN_CONNECTION = ["-o", "BatchMode=yes", "-o", "ControlPath=none"];
+// A server whose page lives elsewhere and calls it on localhost: Drizzle Studio's default port.
+const PAGES = { 4983: "https://local.drizzle.studio" };
 
 export default class Ports extends View {
   init(_props, cx) {
@@ -41,7 +43,7 @@ export default class Ports extends View {
     // The popup closes last: closing it ends this view, and with it whatever it still waits for.
     cx.spawn(async (cx) => {
       const carried = !entry.ssh || (await forward(entry.ssh, props()?.ports ?? []));
-      if (carried) cx.open_url(`http://localhost:${entry.port}`);
+      if (carried) cx.open_url(PAGES[entry.port] ?? `http://localhost:${entry.port}`);
       closeOverlay(props().overlay);
     });
   }

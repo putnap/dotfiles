@@ -119,6 +119,15 @@ Start a dev server, watcher or tunnel in its own herdr terminal with `hc run --b
 
 Herdr's sidebar sorts Claude sessions into the user's projects. When the user says "project" they mean one of these, unless they name a repository or a Linear project. Yours is the `herdr.project` label in `hc get "$HC_TERMINAL_ID"`; with no label, or `none`, you are in no project. A session you start with `hc run` lands in your own project. To put it in another, add `--label herdr.project=<project name>`; to keep it out of every project, add `--label herdr.project=none`. Do this only when the user names a project or asks for it to be kept apart.
 
+## On another machine, from Herdr
+
+Herdr connects the user's Mac (`mac`), `devbox` and `papulab`. When work needs another of them (the user's Chrome on the Mac, a file or service only there), start it there yourself; don't give the user a command to paste.
+
+- **`hc machine ls` lists the machine** (you are on the Mac): `hc run --bg --on <machine> --cwd <full path there> -- <command>`.
+- **Otherwise:** `herdr-tab --on <machine> [--cwd <folder there, from its home>] -- <command>`. The user allows it in Herdr's sidebar, in their own time, so tell them and end your turn. You get a message if they refuse or it fails to start. You can't read the new session, so have its prompt say to report with `herdr-tab --report '<text>'`, which is typed to you.
+
+Start Claude in a repository, `dotfiles` say, where it already trusts the folder. For a website: `herdr-tab --on mac --cwd dotfiles -- claude --chrome '<prompt>'`. It uses the user's Chrome, where they log in themselves, so have the prompt say to stop and ask when a page wants a login or a code, and never to read or write down a password or key.
+
 ## In Rex
 
 When `$REX_BLOCK` is set you are in Rex, and the user looks there, not in herdr: never use `hc`. Start what the sections above give to `hc run`, and every further Claude session, with `rex-tab <name> --cwd <dir> -- <command>`. It starts a session of its own in your project, on your machine, and prints its block. Read that with `rex capture -b <block>`, type into it with `rex send --submit -b <block> '<text>'`, stop it with `rex block close <block>`. If `rex-tab` fails, say so; don't fall back to `hc`. A "project" in Rex is a heading in the tree beside you: every session of that name.

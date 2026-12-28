@@ -130,6 +130,21 @@
                   ]
                 }
               ]
+            },
+            {
+              "id": "project-panel",
+              "type": "block",
+              "hidden": true,
+              "size": {
+                "px": 360
+              },
+              "background": "chrome",
+              "content": {
+                "mod": "tree",
+                "props": {
+                  "panel": true
+                }
+              }
             }
           ]
         }

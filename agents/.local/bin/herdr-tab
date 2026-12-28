@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# From a chat in Herdr, a command (a Claude session say) in a tab of its own on any machine Herdr is connected to:
+#   herdr-tab --on <machine> [--cwd <folder>] -- <command…>
+#   herdr-tab --report <text>      in what was started so: tells the chat that asked for it
+# --on: `mac` for the user's Mac, else a machine's name. --cwd: a folder there, from its home if not a full path.
+# Only the Mac knows the other machines, so both wait as a label on this terminal for its sidebar (herdr-app's
+# mods/tree/asked-tabs.js), which asks the user before it starts anything, now or hours later.
+set -euo pipefail
+
+main() {
+  [[ -n ${HC_TERMINAL_ID:-} ]] || fail "this is not a Herdr terminal"
+  case ${1:-} in
+    --on) ask "$@" ;;
+    --report) report "$@" ;;
+    *) usage ;;
+  esac
+}
+
+ask() {
+  local machine=${2:-} folder=''
+  [[ -n $machine ]] || usage
+  shift 2
+  if [[ ${1:-} == --cwd && -n ${2:-} ]]; then folder=$2; shift 2; fi
+  [[ ${1:-} == -- && $# -gt 1 ]] || usage
+  shift
+  leave herdr.open-tab "$(words "$@" | jq -c --arg id "$(new_id)" --arg machine "$machine" --arg folder "$folder" '{$id, $machine, $folder, command: .}')"
+  echo "Asked. It starts on $machine once the user allows it in Herdr's sidebar on the Mac. If they refuse, or it fails to start, you are told here in a message."
+}
+
+report() {
+  [[ $# == 2 && -n $2 ]] || usage
+  [[ -n ${HERDR_ASKED_BY:-} ]] || fail "no chat asked for this session, so there is none to report to"
+  leave herdr.report "$(words "$2" | jq -c --arg id "$(new_id)" '{$id, text: .[0]}')"
+  echo "Sent to $HERDR_ASKED_BY."
+}
+
+leave() { hc label "$HC_TERMINAL_ID" "$1=$2" >/dev/null; }
+words() { printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1]'; }
+new_id() { od -An -N8 -tx1 /dev/urandom | tr -d ' \n'; }
+
+usage() { echo "usage: herdr-tab --on <machine> [--cwd <folder there>] -- <command…> | herdr-tab --report <text>" >&2; exit 2; }
+fail() { echo "herdr-tab: $1" >&2; exit 1; }
+
+main "$@"
