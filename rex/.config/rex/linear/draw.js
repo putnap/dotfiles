@@ -77,7 +77,7 @@ function behind(s, x, y, width, reach, height, color, radius, layer = ON_ROW) {
 const spinner = () => SPINNER_FRAMES[Math.floor(Date.now() / SPINNER_MS) % SPINNER_FRAMES.length];
 
 function body(s, t, hub, cx) {
-  const whole = { x: EDGE, y: HEADER_AT, width: s.columns - 2 * EDGE, height: s.rows - HEADER_AT - 3 };
+  const whole = { x: EDGE, y: HEADER_AT, width: s.columns - 2 * EDGE, height: s.rows - HEADER_AT - 2 };
   if (hub.work) return workView(s, t, whole, hub.work);
   if (hub.help) return helpScreen(s, t, whole, hub, cx);
   if (hub.menu) return menuBox(s, t, whole, hub.menu);
@@ -420,7 +420,7 @@ function message(s, t, { x, y, width }, text, color = t.dim) {
 
 // The mode, what is asked for and typed, the keys that do something here, then what just happened.
 function statusLine(s, t, hub, cx) {
-  const y = s.rows - 2;
+  const y = s.rows - 1;
   const [typing, sign, mode] = [Boolean(hub.prompt.name), hub.sign(), hub.modeLabel()];
   const modeColor = typing ? t.working : t.accent;
   behind(s, EDGE, y, widthOf(mode), 8, CHIP_HEIGHT, modeColor, 5);

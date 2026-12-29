@@ -156,6 +156,7 @@ done
 [ "$(line_in_popup "Live orders")" -lt "$(line_in_popup "Todo thing")" ] || fail "what is in progress does not come first"
 [ "$(here block call title -b "$(popup)" | jq -r .title)" != stolen ] || fail "an issue's text could set the title"
 here block capture --format=vt -b "$(popup)" | grep NORMAL | grep -qF "48;2;203;166;247" || fail "the mode's dark text is not on its own purple, so Rex turns it grey"
+[ "$(line_in_popup NORMAL)" -eq 44 ] || fail "the line of keys is not the popup's last"
 type_in '?'; until_true asks "first / last" || fail "? does not show the keys"
 type_in '?'; until_true asks "Todo thing" || fail "? does not go back"
 type_in $'\r'; until_true asks "READ" || fail "enter does not read the issue"
