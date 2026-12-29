@@ -4,6 +4,7 @@ local server = require("tree.server")
 local heard = require("tree.heard")
 local rows = require("tree.rows")
 local draw = require("tree.draw")
+local look = require("tree.look")
 local windows = require("tree.windows")
 local tabs = require("tree.tabs")
 local git = require("tree.git")
@@ -27,6 +28,7 @@ local past = require("tree.past")
 local clicked = require("tree.clicked")
 local panes = require("panes")
 local tools = require("tools")
+local servers = require("tree.servers")
 
 local shared = {
   sessions = {}, windows = {}, terminals = {}, machines = {},
@@ -37,6 +39,7 @@ local shared = {
   git = git.new(),
   said = said.new(),
   shelves = shelves.new(),
+  servers = servers.new(),
   past = past.new(),
   underway = background.new(), -- what actions.lua waits for
   changed = {},      -- { block = { group, at } }: since when it is in its state, 0 when that isn't known
@@ -80,6 +83,7 @@ function shared.beside(terminal)
 end
 
 -- One for each tree, and each project panel beside a main chat, by its pane's block: { id, panel = it is one, found_at, width, height, top = the first of the tree's lines in view,
+-- tips = the tips it has, shows_tips = its program can, which one from before there were tips cannot,
 -- first_card = the first of the inbox in view, inbox = the lines that one takes, edge_pressed_at,
 -- ready = its program runs, lines = those in view, shown = them as text, title = the one its tab wears, drawn_from, pressed, drop_on,
 -- opened = the project unfolded in it, false for none; nil for the one its tab is in }.
@@ -91,12 +95,12 @@ local function measure(tree, size)
   tree.shown, tree.drawn_from = {}, nil
 end
 
-local function wake(tree)
-  tree.ready, tree.width, tree.title = true, 0, nil
+local function wake(tree, shows_tips)
+  tree.ready, tree.width, tree.title, tree.tips, tree.shows_tips = true, 0, nil, "", shows_tips == 1
   measure(tree, names.ask(tree.id, "size"))
 end
 
--- { block = true } of the panes that were ready before a read found them.
+-- { block = whether it shows tips } of the panes that were ready before a read found them.
 local ready_early = {}
 
 local function note_trees(windows)
@@ -109,10 +113,10 @@ local function note_trees(windows)
     note(window.panel, true)
   end
   trees = found
-  for id in pairs(ready_early) do
+  for id, shows_tips in pairs(ready_early) do
     if trees[id] then
       ready_early[id] = nil
-      wake(trees[id])
+      wake(trees[id], shows_tips)
     end
   end
 end
@@ -195,6 +199,8 @@ local function refresh()
   server.name_sessions(found)
   remember_chats(found.terminals)
   work.ask(shared, found.terminals)
+  servers.ask(shared.servers, found.terminals, shared.machines)
+  servers.add(shared, found.terminals)
   note_changes(found.terminals)
   note_focus(found)
   popup.follow_focus(shared.popup, found.windows)
@@ -571,6 +577,15 @@ local function to_draw_from(tree, now)
   return table.concat({ shared.version, moment, tree.drop_on or "", tree.top, tree.first_card }, ":")
 end
 
+-- A strip has no room for one, and the project panel nowhere to put it.
+local function show_tips(tree)
+  if not tree.shows_tips or tree.panel then return end
+  local tips = tree.width < look.NARROWER_THAN and {} or draw.tips(tree.lines, tree.width)
+  if table.concat(tips) == tree.tips then return end
+  tree.tips = table.concat(tips)
+  pane.set_tips(tree.id, tips)
+end
+
 local function redraw_if_changed(tree)
   local now = rex.time.now()
   if not tree.ready or tree.width == 0 or to_draw_from(tree, now) == tree.drawn_from then return end
@@ -583,6 +598,7 @@ local function redraw_if_changed(tree)
   local screen = draw.screen(tree.lines, tree.width, tree.height, tree.drop_on)
   pane.show(tree.id, tree.shown, screen)
   tree.shown = screen
+  show_tips(tree)
 end
 
 local function follow_title(tree)
@@ -723,7 +739,7 @@ clicked.listen(shared)
 linear.listen()
 pane.listen(function(block, what, x, y, pressed_at)
   local tree = trees[block]
-  if what == "ready" and not tree then ready_early[block] = true end
+  if what == "ready" and not tree then ready_early[block] = x end
   if not tree or not ON_REPORT[what] then return end
   ON_REPORT[what](tree, x, y, pressed_at)
   redraw_if_changed(tree)
@@ -755,6 +771,7 @@ rex.every(1, greet_or_close)
 rex.every(1, function()
   shelves.ask(shared.shelves, server.with_ssh(shared.machines))
   background.take_answers(shared.underway)
+  servers.take_answers(shared.servers)
   local told = shelves.take_answers(shared.shelves)
   if work.take_answers(shared) or told then looks_different() end
 end)

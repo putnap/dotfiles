@@ -30,6 +30,11 @@ my $LIT_FOR = 5;
 my ($INTO_EMPTY, $INTO_TEXT, $BEFORE, $TO_EDGE) = (6, 2, 10, 6);
 my $MARK_CELLS = 3;
 my $points;
+# What the pane says of what the mouse rests on (draw.lua): { y, from, to, lines => [ added to the first line, to the second ] }.
+my @tips;
+# The one under the mouse, since when, and whether it shows yet.
+my ($tip, $tip_at, $tip_shows);
+my $TIP_AFTER = 0.6;
 my $has_focus;
 my $moved_at;
 my $input = '';
@@ -41,8 +46,9 @@ $| = 1;
 # The title the tab wears while the tree has the focus, until the plugin tells that of the chat beside it. The alternate screen: a tree made smaller would leave its old
 # lines above the new ones.
 print "\e]0;" . ($IS_ON_THE_RIGHT ? 'Project' : 'Projects') . "\a\e[?1049h\e[?1003h\e[?1006h\e[?1004h\e[?25l\e[?7l\e[2J";
-report('ready', 0, 0);
+report('ready', 1, 0);
 while (1) {
+  if ($tip && !$tip_shows && !heard_before($tip_at + $TIP_AFTER)) { $tip_shows = 1; paint(); next }
   if ($has_focus && !heard_before($moved_at + $RESTS_FOR)) { hand_on_focus(); next }
   if ($points && !$has_focus && !heard_before($pointer->{at} + $LIT_FOR)) { $points = 0; paint(); next }
   sysread(STDIN, $input, 65536, length $input) or last;
@@ -88,7 +94,8 @@ sub take_all {
 
 sub from_plugin {
   my ($text) = @_;
-  return report('ready', 0, 0) if $text eq '?';
+  return report('ready', 1, 0) if $text eq '?';
+  if ($text =~ s/^tips//) { take_tips(substr $text, 1); return paint() }
   if ($text =~ s/^title //) { print "\e]0;$text\a"; return }
   for (split /\x1e/, $text) {
     my ($y, $row, $is_lit, $indent, $mark, $text, @buttons) = split /\x1f/, $_, -1;
@@ -98,9 +105,23 @@ sub from_plugin {
   paint();
 }
 
+sub take_tips {
+  my ($text) = @_;
+  @tips = map { my ($y, $from, $to, @lines) = split /\x1f/, $_, -1; { y => $y, from => $from, to => $to, lines => \@lines } } split /\x1e/, $text;
+}
+
+# The time starts anew when the mouse comes to another.
+sub find_tip {
+  my ($under) = $points ? grep { $pointer->{y} == $_->{y} && $pointer->{x} >= $_->{from} && $pointer->{x} <= $_->{to} } @tips : ();
+  my $is_same = $tip && $under && $tip->{y} == $under->{y} && "@{ $tip->{lines} }" eq "@{ $under->{lines} }";
+  ($tip_at, $tip_shows) = (now(), 0) if !$is_same;
+  $tip = $under;
+}
+
 # The row under the mouse is lit, and more so the button. Done here, as the plugin would answer late.
 sub paint {
   forget_moved_lines();
+  find_tip();
   my $line = $points && $lines{ $pointer->{y} };
   my ($button) = $line ? grep { $pointer->{x} >= $_->{from} && $pointer->{x} <= $_->{to} } @{ $line->{buttons} } : ();
   my $is_clicked = $button || $line && $line->{row} ne '';
@@ -114,6 +135,7 @@ sub changed_lines {
   my $changed = '';
   for my $y (sort { $a <=> $b } keys %lines) {
     my $wanted = $lines{$y}{text} . ($button && $y == $pointer->{y} ? $button->{text} : '');
+    $wanted .= $tip->{lines}[$y - 1] if $tip_shows && $y <= 2;
     next if defined $printed{$y} && $printed{$y} eq $wanted;
     $printed{$y} = $wanted;
     $changed .= "\e[$y;1H$wanted";

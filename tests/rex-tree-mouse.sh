@@ -35,6 +35,35 @@ over 1 44
 until_true hides "Go to a chat" || fail "the words stayed when the mouse left"
 has_no_card 1 "$BUTTON" || fail "a button stayed lit when the mouse left"
 
+# Where the mouse rests the tree says more, in its first two lines, and nothing else moves: neither the row nor the focus.
+long="A title far too long for this tree, so it goes on to a second line"
+lengthy=$(new_session Connect --shell none -c "$worktree" -- "$lab/agent.sh" working "$long")
+until_true shows "A title far too long" || fail "the chat with a long title is not listed"
+sleep 1
+says() { screen | head -2 | grep -qF -- "$1"; }
+# rests_on LINE COLUMN TEXT
+rests_on() { over "$1" "$2"; until_true says "$3" || fail "resting on line $1, column $2 does not say: $3"; }
+in_focus() { here session inspect "$connect" --json | jq -r '.active_window_id as $w | .windows[] | select(.window_id == $w) | .focused_block_id'; }
+focus_before=$(in_focus)
+row=$(line_of "A title far too long"); rows_before=$(screen | sed 1,2d)
+over "$row" 12
+! says "it goes on to a second line" || fail "a tip shows before the mouse rests"
+until_true says "it goes on to a second line" || fail "a title that is cut is not told in full: $(screen | head -2)"
+has_card "$row" "$ROW" || fail "the row with a tip is not lit"
+[ "$(screen | sed 1,2d | sed 's/<1m\|1m//')" = "$(sed 's/<1m\|1m//' <<<"$rows_before")" ] || fail "a tip moved the rows below it"
+rests_on "$((row + 1))" "$(column_of "$((row + 1))" "●")" "+1 −0"
+! says "second line" || fail "a tip stays on the second line"
+rests_on "$((row + 1))" "$(column_of "$((row + 1))" $'\xee\xa9\xa4')" "#1 open"
+rests_on "$row" "$(column_of "$row" "m")" "Working since $(date +%H):"
+rests_on "$(line_of "Uber provider url")" 7 "Needs you"
+rests_on "$(line_of "Trendyol catalog")" 7 "Ready for review · click when reviewed"
+[ "$(in_focus)" = "$focus_before" ] || fail "a tip took the focus"
+over 1 44
+until_true eval '! says "Ready for review"' || fail "a tip stayed when the mouse left"
+has_icons_again() { screen | head -1 | grep -q $'\xee\xa9\xad'; }
+has_icons_again || fail "a tip left the first line without its icons"
+here session kill "$lengthy" >/dev/null; until_true hides "A title far too long" || fail "the chat stayed"
+
 # The tab wears the title of the pane in focus, so the tree has that of the chat beside it: a click changes nothing there.
 title_of() { here block call title -b "$1" | jq -r .title; }
 wears_chats_title() { [ "$(title_of "$(block "$wolt" tree)")" = "Wolt live orders" ]; }

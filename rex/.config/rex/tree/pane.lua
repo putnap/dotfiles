@@ -35,8 +35,13 @@ function M.show(block, shown, lines)
   if #changed > 0 then write(block, table.concat(changed, "\30")) end
 end
 
+-- tips: as draw.tips makes them.
+function M.set_tips(block, tips)
+  write(block, "tips " .. table.concat(tips, "\30"))
+end
+
 -- on_report(block, what, x, y, pressed_at). what: ready, click (the one that gave it focus, the mouse pressed at
--- pressed_at), left (it has no use for the focus any more), press, drag, release, menu (the right button), up or down.
+-- pressed_at; x is 1 of a ready one that can show tips), left (it has no use for the focus any more), press, drag, release, menu (the right button), up or down.
 function M.listen(on_report)
   rex.on("terminal.program_status_changed", function(_, event)
     local what, x, y, ago = (event.id or ""):match("^tree%-pane/(%a+)/(%d+)/(%d+)/(%d+)$")

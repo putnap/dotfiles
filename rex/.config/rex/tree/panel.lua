@@ -103,18 +103,6 @@ end
 
 local MOST_SAID_LINES = 4
 
--- The text in lines of so many cells, the last cut short when there is more.
-local function wrapped(text, width)
-  local lines = {}
-  for word in text:gmatch("%S+") do
-    local last = lines[#lines]
-    if last and rex.text.width(last) + 1 + rex.text.width(word) <= width then lines[#lines] = last .. " " .. word
-    else lines[#lines + 1] = look.fit(word, width) end
-  end
-  if #lines > MOST_SAID_LINES then lines[MOST_SAID_LINES] = look.fit(lines[MOST_SAID_LINES], width - 2) .. " …" end
-  return table.move(lines, 1, math.min(#lines, MOST_SAID_LINES), 1, {})
-end
-
 local function pull_request_mark(pull_request)
   return { color = look.pull_request_color(pull_request), text = "#" .. pull_request.number, button = "open_pull_request" }
 end
@@ -134,7 +122,7 @@ local function add_card(lines, shared, chat, width, context)
   } }
   lines[#lines + 1] = { row = row, right = made, icon = icon, spans = place }
   local said = work.about(shared, chat).said
-  for _, text in ipairs(wrapped(said ~= "" and said or chat.reason or "", room)) do
+  for _, text in ipairs(look.wrapped(said ~= "" and said or chat.reason or "", room, MOST_SAID_LINES)) do
     lines[#lines + 1] = { row = row, spans = { { COLORS.border, EDGE }, under, { COLORS.muted, text } } }
   end
 end

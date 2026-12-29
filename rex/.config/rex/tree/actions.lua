@@ -299,11 +299,7 @@ end
 
 -- Those of all a chat's tabs.
 local function servers_of(shared, terminal)
-  local servers = {}
-  for _, beside in ipairs(shared.beside(terminal)) do
-    for _, server in ipairs(beside.ports) do servers[#servers + 1] = server end
-  end
-  return servers
+  return look.servers_of(shared.beside(terminal))
 end
 
 function M.open_server(shared, window, terminal, port)

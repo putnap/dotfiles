@@ -1,6 +1,7 @@
 -- The look every view of the tree shares: herdr's colors and icons, Catppuccin Mocha, and how a chat, its place and its
 -- marks are written. A line is { row, spans = { { color, text, bold } }, right = marks, picture = its chat's state, icon = the
--- button on that }, a mark { color, text, button }.
+-- button on that, tip = what it says of itself when the mouse rests on it, mark_tip = the same of that state }, a mark
+-- { color, text, button, tip }.
 local M = {}
 
 local COLORS = {
@@ -35,6 +36,27 @@ local DEFAULT_BRANCHES = { main = true, master = true }
 function M.pull_request_color(pull_request)
   local to_land = pull_request.state == "open" or pull_request.state == "draft"
   return to_land and pull_request.checks == "failing" and COLORS.failing or PULL_REQUEST_COLORS[pull_request.state]
+end
+
+local STATE_WORDS = { blocked = "Needs you", working = "Working", done = "Ready for review", idle = "Idle", ended = "Ended", shell = "Shell" }
+
+function M.state_word(group)
+  return STATE_WORDS[group]
+end
+
+-- "14:32" today, else "Nov 8 14:32".
+local function clock_time(at, now)
+  return (os.date(os.date("%Y%m%d", at) == os.date("%Y%m%d", now) and "%H:%M" or "%b %d %H:%M", at):gsub("^(%a+) 0", "%1 "))
+end
+
+function M.since(group, at, now)
+  return STATE_WORDS[group] .. " since " .. clock_time(at, now)
+end
+
+-- "#12 open · checks failing"
+function M.pull_request_tip(pull_request)
+  local checks = pull_request.checks ~= "" and " · checks " .. pull_request.checks or ""
+  return "#" .. pull_request.number .. " " .. pull_request.state .. checks
 end
 
 function M.mark(group, tick)
@@ -139,11 +161,35 @@ function M.rule(name, right, row, width)
   return { row = row, right = right, spans = { { COLORS.border, EDGE }, { COLORS.dim, name .. " " }, { COLORS.border, ("─"):rep(width - taken - 1) } } }
 end
 
-function M.globe(terminals)
+-- Each port once: two chats beside each other can share a server that runs detached.
+function M.servers_of(terminals)
+  local servers, seen = {}, {}
   for _, terminal in ipairs(terminals) do
-    if #terminal.ports > 0 then return { color = COLORS.muted, text = ICONS.globe .. " ", button = "open_ports" } end
+    for _, server in ipairs(terminal.ports) do
+      if not seen[server.port] then servers[#servers + 1] = server end
+      seen[server.port] = true
+    end
   end
-  return nil
+  return servers
+end
+
+function M.globe(terminals)
+  local servers, ports = M.servers_of(terminals), {}
+  if #servers == 0 then return nil end
+  for i, server in ipairs(servers) do ports[i] = ":" .. server.port end
+  return { color = COLORS.muted, text = ICONS.globe .. " ", button = "open_ports", tip = "Listening on " .. table.concat(ports, " ") }
+end
+
+-- The text in lines of so many cells, no more than `most`, the last cut short when there is more.
+function M.wrapped(text, width, most)
+  local lines = {}
+  for word in text:gmatch("%S+") do
+    local last = lines[#lines]
+    if last and rex.text.width(last) + 1 + rex.text.width(word) <= width then lines[#lines] = last .. " " .. word
+    else lines[#lines + 1] = M.fit(word, width) end
+  end
+  if #lines > most then lines[most] = M.fit(lines[most], width - 2) .. " …" end
+  return table.move(lines, 1, math.min(#lines, most), 1, {})
 end
 
 M.COLORS, M.ICONS = COLORS, ICONS
