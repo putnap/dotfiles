@@ -1,6 +1,7 @@
 -- Every key, from herdr-app's keys.json and the ones after its ctrl+\, ~/.config/tmux/tmux.conf and ~/.config/ghostty/config.
--- Those Rex has itself are left out: cmd+1 to 9, cmd+shift+p, cmd+f, cmd+alt and an arrow. With shift it has those too, but
--- they know nothing of the tree.
+-- Those Rex has itself are bound by Rex, and only listed: REX_KEYS.
+local panes = require("panes")
+
 local M = {}
 
 local KEYS = {
@@ -34,6 +35,15 @@ local KEYS = {
   { "ctrl+shift+c", "claude_beside" },
   { "ctrl+shift+=", "pane.move_to_new_tab" },
   { "ctrl+shift+w", "pane.close" },
+  { "ctrl+h", "focus_pane", { direction = "left" } },
+  { "ctrl+j", "focus_pane", { direction = "down" } },
+  { "ctrl+k", "focus_pane", { direction = "up" } },
+  { "ctrl+l", "focus_pane", { direction = "right" } },
+  { "ctrl+shift+left", "resize_pane", { direction = "left" } },
+  { "ctrl+shift+right", "resize_pane", { direction = "right" } },
+  { "ctrl+shift+up", "resize_pane", { direction = "up" } },
+  { "ctrl+shift+down", "resize_pane", { direction = "down" } },
+  -- Rex's own know nothing of the tree.
   { "cmd+alt+shift+left", "swap_pane", { direction = "left" } },
   { "cmd+alt+shift+right", "swap_pane", { direction = "right" } },
   { "cmd+alt+shift+up", "swap_pane", { direction = "up" } },
@@ -43,75 +53,129 @@ local KEYS = {
   { "ctrl+shift+l", "issue_beside" },
 }
 
--- Keys Rex has itself, for the hints of the tree's buttons.
-local REX_KEYS = { { "cmd+shift+p", "client.palette.toggle" }, { "cmd+,", "client.settings" } }
+-- Keys Rex has itself, for the list of all keys and the hints of the tree's buttons. No program can ask for them; they are in
+-- https://www.superlogical.com/rex/docs under Actions. Those bound above, and copy mode's own, are left out.
+local REX_KEYS = {
+  { "cmd+shift+p", "client.palette.toggle" },
+  { "cmd+,", "client.settings" },
+  { "cmd+k", "session.switch" },
+  { "cmd+shift+t", "session.undo_close" },
+  { "cmd+shift+g", "pane.go_to_directory" },
+  { "ctrl+cmd+i", "pane.insert_path" },
+  { "ctrl+tab", "client.tab.next" },
+  { "ctrl+shift+tab", "client.tab.previous" },
+  { "cmd+shift+]", "client.tab.next" },
+  { "cmd+shift+[", "client.tab.previous" },
+  { "cmd+d", "pane.split.right" },
+  { "cmd+shift+d", "pane.split.down" },
+  { "cmd+enter", "pane.split.auto" },
+  { "cmd+shift+left", "pane.split.left" },
+  { "cmd+shift+right", "pane.split.right" },
+  { "cmd+shift+up", "pane.split.up" },
+  { "cmd+shift+down", "pane.split.down" },
+  { "cmd+alt+left", "pane.focus.left" },
+  { "cmd+alt+right", "pane.focus.right" },
+  { "cmd+alt+up", "pane.focus.up" },
+  { "cmd+alt+down", "pane.focus.down" },
+  { "cmd+shift+enter", "pane.zoom" },
+  { "cmd+alt+enter", "pane.float" },
+  { "cmd+alt+m", "pane.minimize_floating" },
+  { "cmd+shift+c", "pane.copy_mode.enter" },
+  { "cmd+f", "client.find.open" },
+  { "cmd+g", "client.find.next" },
+  { "cmd+up", "client.prompt.previous" },
+  { "cmd+down", "client.prompt.next" },
+  { "cmd+pageup", "client.scroll.page_up" },
+  { "cmd+pagedown", "client.scroll.page_down" },
+  { "cmd+home", "client.scroll.top" },
+  { "cmd+end", "client.scroll.bottom" },
+  { "cmd+y", "client.quick_look" },
+  { "cmd+=", "client.font.increase" },
+  { "cmd+-", "client.font.decrease" },
+  { "cmd+0", "client.font.reset" },
+  { "cmd+alt+t", "client.toolbar.reveal" },
+  { "ctrl+cmd+f", "client.window.fullscreen.toggle" },
+  { "cmd+shift+w", "client.window.close" },
+}
 
 local PREFIX = "ctrl+\\>"
-local AFTER_PREFIX = {
-  { "ctrl+\\", "pane.send_key", { key = "ctrl+\\" } },
-  -- Tabs
-  { "c", "new_tab" },
-  { "shift+c", "claude_in_tab" },
-  { "n", "client.tab.next" },
-  { "p", "client.tab.previous" },
-  { ",", "client.tab.rename" },
-  { "shift+t", "client.tab.rename" },
-  { "shift+7", "client.tab.close" },
-  { "shift+x", "client.tab.close" },
-  -- Projects
-  { "s", "search" },
-  { "shift+s", "past_sessions" },
-  { "w", "search" },
-  { "ctrl+o", "search" },
-  { "shift+n", "new_project" },
-  { "shift+4", "rename_project" },
-  { "shift+w", "rename_project" },
-  { "shift+d", "close_session" },
-  -- Panes
-  { "v", "pane.split", { direction = "right" } },
-  { "\\", "pane.split", { direction = "right" } },
-  { "shift+\\", "pane.split", { direction = "right" } },
-  { "-", "pane.split", { direction = "down" } },
-  { "j", "pane.focus", { direction = "down" } },
-  { "k", "pane.focus", { direction = "up" } },
-  { "l", "pane.focus", { direction = "right" } },
-  { "o", "next_pane" },
-  { "tab", "next_pane" },
-  { ";", "client.navigate.back" },
-  { "shift+k", "swap_pane", { direction = "up" } },
-  { "shift+j", "swap_pane", { direction = "down" } },
-  { "shift+[", "swap_pane", { direction = "left" } },
-  { "shift+]", "swap_pane", { direction = "right" } },
-  { "z", "pane.zoom" },
-  { "x", "close_pane" },
-  -- The chat
-  { "space", "menu" },
-  { "m", "pin" },
-  { "f", "fork_beside" },
-  { "shift+f", "fork_in_tab" },
-  { "shift+,", "rename_chat" },
-  { "t", "chat_terminal" },
-  { "r", "review" },
-  { "shift+r", "answer_notes" },
-  -- Git and links
-  { "g", "lazygit" },
-  { "ctrl+g", "pick_worktree" },
-  { "ctrl+x", "remove_worktree" },
-  { "h", "github_dashboard" },
-  { "i", "pull_request" },
-  { "shift+i", "issue" },
-  { "a", "artifacts" },
-  -- The app
-  { "ctrl+s", "client.settings" },
-  { "ctrl+r", "client.config.reload" },
-  { "/", "all_keys" },
-  { "shift+/", "all_keys" },
+-- In the groups of the popup that lists them (tree/prefix.lua), with herdr's words. Keys that say the same share a row there.
+M.AFTER_PREFIX = {
+  { name = "Tabs", keys = {
+    { "c", "new_tab", says = "new" },
+    { "shift+c", "claude_in_tab", says = "new with the agent" },
+    { "n", "client.tab.next", says = "next" },
+    { "p", "client.tab.previous", says = "previous" },
+    { ",", "client.tab.rename", says = "rename" },
+    { "shift+t", "client.tab.rename", says = "rename" },
+    { "shift+7", "client.tab.close", says = "close" },
+    { "shift+x", "client.tab.close", says = "close" },
+  } },
+  { name = "Spaces", keys = {
+    { "s", "search", says = "go to…" },
+    { "w", "search", says = "go to…" },
+    { "ctrl+o", "search", says = "go to…" },
+    { "shift+s", "past_sessions", says = "past sessions" },
+    { "shift+n", "new_project", says = "new" },
+    { "shift+4", "rename_project", says = "rename" },
+    { "shift+w", "rename_project", says = "rename" },
+    { "shift+d", "close_session", says = "close" },
+    { "ctrl+g", "pick_worktree", says = "new or open worktree" },
+    { "ctrl+x", "remove_worktree", says = "remove worktree" },
+  } },
+  { name = "Panes", keys = {
+    { "v", "pane.split", { direction = "right" }, says = "split right" },
+    { "\\", "pane.split", { direction = "right" }, says = "split right" },
+    { "shift+\\", "pane.split", { direction = "right" }, says = "split right" },
+    { "-", "pane.split", { direction = "down" }, says = "split down" },
+    { "j", "pane.focus", { direction = "down" }, says = "go down" },
+    { "k", "pane.focus", { direction = "up" }, says = "go up" },
+    { "l", "pane.focus", { direction = "right" }, says = "go right" },
+    { "o", "next_pane", says = "next" },
+    { "tab", "next_pane", says = "next" },
+    { ";", "last_pane", says = "last" },
+    { "shift+k", "swap_pane", { direction = "up" }, says = "swap up" },
+    { "shift+j", "swap_pane", { direction = "down" }, says = "swap down" },
+    { "shift+[", "swap_pane", { direction = "left" }, says = "swap left" },
+    { "shift+]", "swap_pane", { direction = "right" }, says = "swap right" },
+    { "z", "pane.zoom", says = "zoom" },
+    { "x", "close_pane", says = "close" },
+  } },
+  { name = "Agent", keys = {
+    { "space", "menu", says = "menu" },
+    { "m", "pin", says = "pin" },
+    { "f", "fork_beside", says = "fork into a pane" },
+    { "shift+f", "fork_in_tab", says = "fork into a tab" },
+    { "shift+,", "rename_chat", says = "rename the session" },
+    { "t", "chat_terminal", says = "its terminal, and back" },
+  } },
+  { name = "Review", keys = {
+    { "r", "review", says = "hunk on/off" },
+    { "shift+r", "answer_notes", says = "answer hunk notes" },
+  } },
+  { name = "Git & links", keys = {
+    { "g", "lazygit", says = "lazygit" },
+    { "h", "github_dashboard", says = "GitHub dashboard" },
+    { "i", "pull_request", says = "pull request" },
+    { "shift+i", "issue", says = "Linear issue" },
+    { "a", "artifacts", says = "artifacts" },
+  } },
+  { name = "App", keys = {
+    { "ctrl+s", "client.settings", says = "settings" },
+    { "ctrl+r", "client.config.reload", says = "reload the config" },
+    { "ctrl+\\", "pane.send_key", { key = "ctrl+\\" }, says = "type ctrl+\\" },
+    { "/", "all_keys", says = "search these keys" },
+    { "shift+/", "prefix_keys", says = "all keys" },
+  } },
 }
 for n = 1, 9 do
-  AFTER_PREFIX[#AFTER_PREFIX + 1] = { tostring(n), "client.tab.goto", { index = n } }
+  table.insert(M.AFTER_PREFIX[1].keys, { tostring(n), "client.tab.goto", { index = n }, says = "go to tab n" })
   KEYS[#KEYS + 1] = { "ctrl+" .. n, "tree_project", { by = n } }
+  REX_KEYS[#REX_KEYS + 1] = { "cmd+" .. n, "client.tab.goto", { index = n } }
 end
-for _, key in ipairs(AFTER_PREFIX) do KEYS[#KEYS + 1] = { PREFIX .. key[1], key[2], key[3] } end
+for _, group in ipairs(M.AFTER_PREFIX) do
+  for _, key in ipairs(group.keys) do KEYS[#KEYS + 1] = { PREFIX .. key[1], key[2], key[3] } end
+end
 
 local function readable(key)
   local first = key[3] and select(2, next(key[3]))
@@ -121,9 +185,9 @@ end
 
 -- Every key in one list to search; enter does it.
 local function offer_all()
-  local items = {}
-  for i, key in ipairs(KEYS) do items[i] = { id = tostring(i), title = readable(key), detail = key[1]:gsub(">", " ") .. "" } end
-  local chosen = KEYS[tonumber(rex.ui.pick{ title = "All keys", placeholder = "Search the keys", items = items } or 0)]
+  local all, items = table.move(REX_KEYS, 1, #REX_KEYS, #KEYS + 1, { table.unpack(KEYS) }), {}
+  for i, key in ipairs(all) do items[i] = { id = tostring(i), title = readable(key), detail = key[1]:gsub(">", " ") .. "" } end
+  local chosen = all[tonumber(rex.ui.pick{ title = "All keys", placeholder = "Search the keys", items = items } or 0)]
   if not chosen then return end
   if chosen[2]:find(".", 1, true) then rex.client.queue(chosen[2], chosen[3]) else rex.invoke(chosen[2], chosen[3]) end
 end
@@ -144,7 +208,12 @@ end
 
 function M.bind_all()
   rex.action{ name = "all_keys", title = "All keys…", run = offer_all }
-  for _, key in ipairs(KEYS) do rex.bind(key[1], key[2], key[3]) end
+  for _, key in ipairs(KEYS) do
+    local may_pass = panes.UNLESS_NEOVIM[key[2]]
+    -- Only a function can leave a key to the program in the pane.
+    if may_pass then rex.bind(key[1], function(ctx) return may_pass(ctx.session_id, ctx.block_id, key[3].direction) end)
+    else rex.bind(key[1], key[2], key[3]) end
+  end
 end
 
 return M

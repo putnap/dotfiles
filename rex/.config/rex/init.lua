@@ -52,6 +52,7 @@ local ASKS = {
   { "pull_request", "Open the pull request" }, { "issue", "Open the Linear issue" },
   { "issues", "Linear issues…" }, { "issue_beside", "Show this chat's Linear issue beside it" },
   { "pick_worktree", "Open or make a worktree…" }, { "remove_worktree", "Delete this worktree…" },
+  { "prefix_keys", "The keys after ctrl+\\…" },
   { "show_or_hide_panel", "Show or hide the project panel" }, { "files", "Show or hide this chat's files" },
 }
 for _, asks in ipairs(ASKS) do
@@ -92,6 +93,21 @@ rex.action{
   name = "next_pane", title = "Next pane", repeats = true,
   run = function(ctx) panes.go_to_next(ctx.session_id, in_focus(ctx)) end,
 }
+
+rex.action{
+  name = "last_pane", title = "The pane you were in before, and back",
+  run = function(ctx)
+    local last = panes.go_to_last(ctx.session_id, in_focus(ctx))
+    if last then rex.client.queue("session.select", { session_id = last.session_id, window_id = last.window_id }) end
+  end,
+}
+
+for name, title in pairs({ focus_pane = "Go to the pane beside this one", resize_pane = "Move this pane's border" }) do
+  rex.action{
+    name = name, title = title, args = { direction = "string" }, repeats = true,
+    run = function(ctx, given) panes.UNLESS_NEOVIM[name](ctx.session_id, in_focus(ctx), given.direction) end,
+  }
+end
 
 -- A session in a worktree asks to delete the worktree with it, as in herdr.
 local function close_session(ctx, here)
@@ -195,4 +211,3 @@ rex.action{
 }
 
 require("keys").bind_all()
-panes.bind_keys()

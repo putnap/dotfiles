@@ -101,6 +101,15 @@ local function ask_if_due(git, ask, machine, about)
   background.ask(git.underway, background.on(machine, words), GIVE_UP_AFTER, function(text) keep(git, ask, machine.label, about, text) end)
 end
 
+-- Now, not when it is due: a pull request may be newer than the last answer. on_told() follows this one.
+function M.ask_pull_request(git, machine, folder, on_told)
+  local words = { "sh", "-c", SCRIPT, "sh", "pull_requests", folder }
+  background.ask(git.underway, background.on(machine, words), GIVE_UP_AFTER, function(text)
+    keep(git, "pull_requests", machine.label, { folder }, text)
+    on_told()
+  end)
+end
+
 -- places: { machine, folder, reachable } each. made: the addresses of pull requests.
 function M.ask(git, places, made, machines)
   for _, machine in ipairs(machines) do

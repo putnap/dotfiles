@@ -86,7 +86,7 @@ local function add_project(rows, project, view)
   rows[#rows + 1] = {
     kind = project.nested and "project" or "no_project", key = M.NO_PROJECT, heading = true, project = project.name, name = project.name,
     closed = closed, group = main and M.group(main) or urgent and urgent.group or "idle", hidden = closed and urgent or nil,
-    terminal = main, main_ended = project.main_ended, here = main and main.block == view.here,
+    is_empty = #project.others + #project.ended == 0, terminal = main, main_ended = project.main_ended, here = main and main.block == view.here,
   }
   if closed then return end
   for _, state in ipairs(STATES) do add_group(rows, project, state[1], state[2], view) end

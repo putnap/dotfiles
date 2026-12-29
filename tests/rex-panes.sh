@@ -82,6 +82,22 @@ for next in "$right" "$below" "$left"; do
   here do next_pane -s "$session" >/dev/null
   until_true has_focus "$next" || fail "the key that goes round the panes did not go on to $next"
 done
+# To the last pane and back, in this tab and in another session's. A click on the tree in between is no pane of yours.
+last() { here do last_pane -s "$1" >/dev/null 2>&1 || true; } # Only an app can switch session, which is its last step.
+focus "$left"; focus "$below"
+last "$session"; until_true has_focus "$left" || fail "the key did not go to the last pane"
+last "$session"; until_true has_focus "$below" || fail "the key did not go back"
+first=$session; other=$(here new Other --json --shell none -c "$lab" -- /bin/cat | jq -r .session_id)
+last_in_history() { here api call server.focus_history.reverse '{}' | jq -r .block_id; }
+session=$other; until_true tree_of || fail "no tree in the second session"
+other_pane=$(here block list -s "$other" --json | jq -r 'first(.blocks[] | select(.label == "shell") | .block_id)')
+here focus -s "$other" "$other_pane" >/dev/null
+here focus -s "$other" "$(tree_of)" >/dev/null
+until_true has_focus "$other_pane" || fail "the tree kept a focus that no click gave it"
+session=$first; focus "$right"; here focus -s "$other" "$other_pane" >/dev/null
+last "$other"; has_focus "$right" || fail "the key did not go to the last pane, of another session"
+last "$first"; [ "$(last_in_history)" = "$right" ] || fail "the key did not go back to the other session"
+here session kill "$other" >/dev/null; focus "$left"
 # The border right of a pane moves; the tree's does not.
 tree_width=$(width_of "$(tree_of)"); before=$(width_of "$left")
 press_arrow right; until_true is_wider "$left" "$before" || fail "ctrl+shift+right did not move the border"

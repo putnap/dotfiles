@@ -51,8 +51,10 @@ end
 -- A chat is a session of its own, named for its project. terminal: { host, cwd, command }. Answers its terminal's block.
 local function start(shared, window, project, terminal)
   local session, problem = rex.session.create{ label = project, initial_windows = { { layout = names.beside_sidebar(terminal, windows.held_share(shared.widths)) } } }
-  complain(problem, "could not start " .. project)
-  if not session then return nil end
+  if not session then
+    background.notify("Could not start in " .. project, problem)
+    return nil
+  end
   M.ask_app(window, "session.select", { session_id = session.session_id })
   return names.first_terminal(session.session_id)
 end
@@ -175,13 +177,19 @@ function M.remove_worktree(shared, window, terminal, closes_session)
   end)
 end
 
+local function start_main_chat(shared, window, project, title)
+  ask_for_place(shared, window, title, place_in_focus(shared, window), function(host, folder)
+    shared.store.main[project] = start(shared, window, project, { host = host, cwd = folder, command = { "claude" } })
+  end)
+end
+
 -- A project starts as its main chat.
 function M.new_project(shared, window)
-  popup.ask(shared.popup, window, { "name", "New project", "" }, function(name)
-    ask_for_place(shared, window, "New project " .. name, place_in_focus(shared, window), function(host, folder)
-      shared.store.main[name] = start(shared, window, name, { host = host, cwd = folder, command = { "claude" } })
-    end)
-  end)
+  popup.ask(shared.popup, window, { "name", "New project", "" }, function(name) start_main_chat(shared, window, name, "New project " .. name) end)
+end
+
+function M.new_main_chat(shared, window, project)
+  start_main_chat(shared, window, project, "New chat in " .. project)
 end
 
 -- Every session of that name; its chats that ended go along.
@@ -230,14 +238,23 @@ function M.resume(shared, window, chat)
   if is_empty and block then chats.rename_block(shared.store, chat.block, block) end
 end
 
+-- url_of() answers nil without one, which is told only once GitHub was asked anew.
+local function open_or_tell(shared, window, terminal, url_of, none)
+  if url_of() then return M.open_url(window, url_of()) end
+  git.ask_pull_request(shared.git, machine_named(shared, terminal.machine), terminal.folder, function()
+    if url_of() then M.open_url(window, url_of()) else background.notify(none, "for " .. terminal.folder) end
+  end)
+end
+
 function M.open_pull_request(shared, window, terminal)
-  local _, pull_request = git.of(shared.git, terminal)
-  if pull_request then M.open_url(window, pull_request.url) end
+  open_or_tell(shared, window, terminal, function()
+    local _, pull_request = git.of(shared.git, terminal)
+    return pull_request and pull_request.url
+  end, "No pull request")
 end
 
 function M.open_issue(shared, window, terminal)
-  local url = git.issue_of(shared.git, terminal)
-  if url then M.open_url(window, url) end
+  open_or_tell(shared, window, terminal, function() return git.issue_of(shared.git, terminal) end, "No Linear issue")
 end
 
 function M.open_url(window, url)
@@ -385,6 +402,7 @@ function M.answer_notes(shared, terminal)
       return names.ask(other.block, "input", { parts = { { paste = ANSWER_NOTES }, { key = "enter" } } })
     end
   end
+  background.notify("No agent in this tab", "Start one to answer the hunk notes")
 end
 
 return M

@@ -71,6 +71,25 @@ pick_first
 until_true shows "Wolt live orders" || fail "a chat gone to stays folded away"
 connect=$before
 
+# A double click on the edge narrows the tree, or widens it again; one click there does nothing, whatever row it is on.
+is_strip() { ! screen | grep -qF Projects; }
+is_wide() { screen | grep -qF Projects; }
+share() { here session inspect "$connect" --json | jq '[.. | objects | select(.block_id? == "'"$(block "$connect" tree)"'" and .rect?)][0].rect[2] * 1000 | round'; }
+is_narrower() { [ "$(share)" -lt "$((wide * 2 / 3))" ]; }
+is_as_wide() { [ "$(share)" -ge "$((wide * 9 / 10))" ]; }
+wide=$(share)
+at_edge=$(line_of "Trendyol catalog")
+here focus -s "$trendyol" "$(here block list -s "$trendyol" --json | jq -r 'last(.blocks[] | select(.label == "shell") | .block_id)')" >/dev/null
+click_at "$at_edge" 44; sleep 1
+! brought "$trendyol" "Trendyol catalog" || fail "a click on the edge went to the chat on its line"
+is_as_wide || fail "one click on the edge narrowed the tree"
+mouse from="$at_edge" to="$at_edge" column=43 twice=1
+until_true is_narrower || fail "a double click on the edge did not narrow the tree"
+shown "$(block "$connect" tree)" 18 44; until_true is_strip || fail "the narrowed tree is no strip"
+sleep 0.6; mouse from=5 to=5 column=17 twice=1
+until_true is_as_wide || fail "a double click on the edge did not widen the tree"
+shown "$(block "$connect" tree)" 44 44; until_true is_wide || fail "the tree did not widen"
+
 # The search offers every chat, by its title and place.
 click_at 1 "$(column_of 1 $'\xee\xa9\xad')"
 until_true popup || fail "the search opened nothing"

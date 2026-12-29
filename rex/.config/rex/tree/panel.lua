@@ -158,11 +158,17 @@ local function chat_lines(shared, facts, width, context)
   return lines
 end
 
+-- An open one is amber while its checks run, as in herdr's panel; a chat's mark leaves that out.
+local function color_of(pull_request)
+  if TO_LAND[pull_request.state] and pull_request.checks == "running" then return COLORS.blocked end
+  return look.pull_request_color(pull_request)
+end
+
 local function pull_request_line(pull_request, width)
   local number = "#" .. pull_request.number .. " "
   local icon = pull_request.state == "merged" and ICONS.merged or ICONS.pull_request
   return line("open", pull_request.url, {
-    { look.pull_request_color(pull_request), icon .. "  " }, { COLORS.dim, number }, { COLORS.text, look.fit(pull_request.title, look.room(width) - #number - 3) },
+    { color_of(pull_request), icon .. "  " }, { COLORS.dim, number }, { COLORS.text, look.fit(pull_request.title, look.room(width) - #number - 3) },
   })
 end
 

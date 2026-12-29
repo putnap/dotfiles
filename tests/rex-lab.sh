@@ -91,6 +91,10 @@ if rex.args.arrives_in then
   return
 end
 local button = rex.args.button or "left"
+if rex.args.twice then
+  mouse("press", rex.args.from, button)
+  mouse("release", rex.args.from, button)
+end
 mouse("press", rex.args.from, button)
 if rex.args.to ~= rex.args.from then
   mouse("motion", rex.args.from, button)

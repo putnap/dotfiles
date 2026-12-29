@@ -181,11 +181,17 @@ function M.top(width)
   return { { row = { kind = "top" }, right = icons, spans = { { COLORS.border, "" } } } }
 end
 
-local MOST_CARDS = 5
+-- As herdr's: how long a working chat has worked, or since when an idle one is. What waits for you needs no time.
+local function state_mark(terminal, group, context)
+  local mark, changed_at = look.mark(group, context.tick):gsub("^ ", ""), context.changed_at(terminal)
+  local age = changed_at > 0 and look.age(context.now - changed_at)
+  if age and group == "idle" then return { color = COLORS.idle, text = age } end
+  return { color = COLORS[group], text = age and group == "working" and mark .. " " .. age or mark }
+end
 
 local function card_lines(terminal, here, width, context)
   local group, row = context.group(terminal), { kind = "card", terminal = terminal, here = terminal.block == here }
-  local marks = { { color = COLORS[group], text = (look.mark(group, context.tick):gsub("^ ", "")) } }
+  local marks = { state_mark(terminal, group, context) }
   if context.pins[terminal.block] then table.insert(marks, 1, { color = COLORS.pinned, text = ICONS.pin }) end
   local title = { row = row, right = marks, spans = {
     { COLORS.border, EDGE }, { COLORS.text, look.fit(look.chat_title(terminal, context), width - EDGE_WIDTH - look.width_of(marks) - 1) },
@@ -195,15 +201,15 @@ local function card_lines(terminal, here, width, context)
   return { { spans = {} }, title, { row = row, spans = place } }
 end
 
--- What wants you, below the tree, where it stays too; nothing when nobody does.
-function M.inbox(inbox, closed, here, width, context)
-  if #inbox == 0 or width < look.NARROWER_THAN then return {} end
+-- What wants you, below the tree, where it stays too; nothing when nobody does. cards: those in view, of so many.
+function M.inbox(cards, count, closed, here, width, context)
+  if count == 0 or width < look.NARROWER_THAN then return {} end
   local row = { kind = "inbox", key = "inbox", closed = closed }
-  local right = { { color = COLORS.dim, text = tostring(#inbox) }, chevron(row) }
+  local right = { { color = COLORS.dim, text = tostring(count) }, chevron(row) }
   local lines = { look.border(width), { row = row, right = right, spans = { { COLORS.border, EDGE }, { COLORS.dim, "Inbox" } } } }
   if closed then return lines end
-  for i = 1, math.min(#inbox, MOST_CARDS) do
-    for _, line in ipairs(card_lines(inbox[i], here, width, context)) do lines[#lines + 1] = line end
+  for _, terminal in ipairs(cards) do
+    for _, line in ipairs(card_lines(terminal, here, width, context)) do lines[#lines + 1] = line end
   end
   lines[#lines + 1] = { spans = {} }
   return lines

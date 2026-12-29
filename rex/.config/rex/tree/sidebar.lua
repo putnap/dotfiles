@@ -22,9 +22,11 @@ local reports = require("tree.reports")
 local actions = require("tree.actions")
 local menu = require("tree.menu")
 local linear = require("tree.linear")
+local prefix = require("tree.prefix")
 local past = require("tree.past")
 local clicked = require("tree.clicked")
 local panes = require("panes")
+local tools = require("tools")
 
 local shared = {
   sessions = {}, windows = {}, terminals = {}, machines = {},
@@ -41,6 +43,7 @@ local shared = {
   animated = false,  -- while a chat works or waits
   pressed_at = 0,    -- when the mouse was last pressed in a tree
   popup = popup.new(),
+  tools_seen = {},   -- { block = true } of what floats over a tab and had the focus (tools.lua)
   last_focused = {}, -- { window = its pane last in focus, by block }: clicking the tree focuses the tree
   last_terminal = {}, -- the same without the file browser, which is no terminal
   toggled = {},      -- the headings folded, or unfolded, against their default
@@ -77,6 +80,7 @@ function shared.beside(terminal)
 end
 
 -- One for each tree, and each project panel beside a main chat, by its pane's block: { id, panel = it is one, found_at, width, height, top = the first of the tree's lines in view,
+-- first_card = the first of the inbox in view, inbox = the lines that one takes, edge_pressed_at,
 -- ready = its program runs, lines = those in view, shown = them as text, title = the one its tab wears, drawn_from, pressed, drop_on,
 -- opened = the project unfolded in it, false for none; nil for the one its tab is in }.
 local trees = {}
@@ -98,7 +102,7 @@ local ready_early = {}
 local function note_trees(windows)
   local found = {}
   local function note(id, is_panel)
-    if id then found[id] = trees[id] or { id = id, panel = is_panel, found_at = rex.time.now(), width = 0, height = 0, top = 1, ready = false, shown = {} } end
+    if id then found[id] = trees[id] or { id = id, panel = is_panel, found_at = rex.time.now(), width = 0, height = 0, top = 1, first_card = 1, inbox = { from = 1, to = 0 }, edge_pressed_at = 0, ready = false, shown = {} } end
   end
   for _, window in ipairs(windows) do
     note(window.sidebar, false)
@@ -194,6 +198,7 @@ local function refresh()
   note_changes(found.terminals)
   note_focus(found)
   popup.follow_focus(shared.popup, found.windows)
+  tools.follow_focus(shared.tools_seen, found.windows)
   shared.sessions, shared.windows, shared.terminals = found.sessions, found.windows, found.terminals
   looks_different()
   -- At once: a key pressed in a session just started finds the tree through its keeper.
@@ -295,9 +300,10 @@ local function resume(tree, row)
   actions.resume(shared, window_of(tree.id), row.chat)
 end
 
--- A project's heading is its main chat; without one it only folds.
+-- A project's heading is its main chat; without one it only folds, and one with nothing in it asks where to start that.
 local function go_to_project(tree, row)
   if row.main_ended then actions.resume(shared, window_of(tree.id), row.main_ended)
+  elseif row.is_empty then actions.new_main_chat(shared, window_of(tree.id), row.project)
   elseif not row.terminal then fold_or_unfold(tree, row)
   else
     tree.opened = row.project
@@ -355,11 +361,19 @@ local function open_menu(tree, line, y)
   end)
 end
 
+-- As it is now: what was read may be older.
+local function has_focus(tree, window)
+  for _, tab in ipairs((rex.session.view{ session_id = window.session } or {}).windows or {}) do
+    if tab.window_id == window.id then return tab.focused_block_id == tree.id end
+  end
+  return false
+end
+
 -- The chat beside the tree has the keys; the tree gets the focus only by a click.
 local function give_focus_back(tree)
   local window = window_of(tree.id)
   local terminal = window and (shared.last_focused[window.id] or window.terminals[1])
-  if terminal and not shared.popup.open then rex.session.focus_block{ session_id = window.session, block_id = terminal } end
+  if terminal and not shared.popup.open and has_focus(tree, window) then rex.session.focus_block{ session_id = window.session, block_id = terminal } end
 end
 
 local function app_does(action)
@@ -429,8 +443,22 @@ local function drop_target(tree, y)
   return line and dragged and MOVE[dragged.kind] and line.row.project ~= dragged.project and line.row.project or nil
 end
 
-local function press(tree, y)
-  shared.pressed_at = rex.time.now()
+local DOUBLE_CLICK_WITHIN = 0.5
+
+local function is_on_edge(tree, x)
+  return not tree.panel and x >= tree.width
+end
+
+-- A double click on the edge narrows or widens the tree, as in herdr. A single one is no click on the row there.
+local function press_edge(tree, pressed_at)
+  local is_second = pressed_at - tree.edge_pressed_at < DOUBLE_CLICK_WITHIN
+  tree.edge_pressed_at = is_second and 0 or pressed_at
+  if is_second then narrow_or_widen() end
+end
+
+local function press(tree, x, y)
+  shared.pressed_at, tree.pressed = rex.time.now(), nil
+  if is_on_edge(tree, x) then return press_edge(tree, shared.pressed_at) end
   local line = line_at(tree, y)
   tree.pressed = line and { line = line }
 end
@@ -456,35 +484,38 @@ local function release(tree, x, y)
   elseif is_same(pressed.line.row, line_at(tree, y)) then click(tree, pressed.line, x, y) end
 end
 
-local function scroll(tree, by)
-  tree.top = math.max(1, tree.top + by)
+local WHEEL_LINES = 3
+
+-- way: 1 down, -1 up. The inbox goes a card at a time.
+local function scroll(tree, y, way)
+  if y >= tree.inbox.from and y <= tree.inbox.to then tree.first_card = tree.first_card + way
+  else tree.top = math.max(1, tree.top + way * WHEEL_LINES) end
 end
 
 -- The app may give the focus of a click that led to another session to the tree there, which is under the pointer by then.
 local SAME_PRESS_WITHIN = 0.3
 
 local function click_that_gave_focus(tree, x, y, pressed_at)
+  if is_on_edge(tree, x) then press_edge(tree, pressed_at) end
   local line = x < tree.width and line_at(tree, y)
   if not line or math.abs(pressed_at - shared.pressed_at) < SAME_PRESS_WITHIN then return give_focus_back(tree) end
   shared.pressed_at = pressed_at
   click(tree, line, x, y)
 end
 
-local WHEEL_LINES = 3
-
 local ON_REPORT = {
   ready = wake,
   click = click_that_gave_focus,
   left = give_focus_back,
-  press = function(tree, _, y) press(tree, y) end,
+  press = press,
   drag = function(tree, _, y) drag(tree, y) end,
   release = release,
   menu = function(tree, _, y)
     local line = line_at(tree, y)
     if line then open_menu(tree, line, y) end
   end,
-  up = function(tree) scroll(tree, -WHEEL_LINES) end,
-  down = function(tree) scroll(tree, WHEEL_LINES) end,
+  up = function(tree, _, y) scroll(tree, y, -1) end,
+  down = function(tree, _, y) scroll(tree, y, 1) end,
 }
 
 -- The tree scrolls between the row above it and what is below: the inbox and the foot. The inbox
@@ -509,10 +540,19 @@ local function panel_lines(tree, context)
   return stacked(tree, above, table.move(below, 1, #below, #lines + 1, lines), {})
 end
 
+local MOST_CARDS = 5
+
+local function cards_in_view(tree, inbox)
+  tree.first_card = math.max(1, math.min(tree.first_card, #inbox - MOST_CARDS + 1))
+  return table.move(inbox, tree.first_card, math.min(#inbox, tree.first_card + MOST_CARDS - 1), 1, {})
+end
+
 local function tree_lines(tree, context)
-  local here = in_focus(tree.id)
+  local here, inbox, inbox_lines = in_focus(tree.id), rows.inbox(shared, shared.store.pins), 0
+  local cards = cards_in_view(tree, inbox)
   local function under(inbox_closed)
-    local below = draw.inbox(rows.inbox(shared, shared.store.pins), inbox_closed, here, tree.width, context)
+    local below = draw.inbox(cards, #inbox, inbox_closed, here, tree.width, context)
+    inbox_lines = #below
     for _, line in ipairs(foot.lines{ state = shared.shelves, claimed = work.claimed(shared), toggled = shared.toggled, width = tree.width, now = context.now }) do
       below[#below + 1] = line
     end
@@ -520,20 +560,26 @@ local function tree_lines(tree, context)
   end
   local above, lines, below = draw.top(tree.width), draw.lines(rows_for(tree.id), tree.width, context), under(shared.toggled.inbox == true)
   if tree.height - #above - #below < LEAST_ROOM then below = under(true) end
+  local first = tree.height - #below + 1
+  tree.inbox = { from = first, to = first + inbox_lines - 1 }
   return stacked(tree, above, lines, below)
 end
 
--- What it was drawn from: a tree nobody touches, with nothing at work, is drawn again only for the minute it shows.
+-- A tree nobody touches, with nothing at work, is drawn again only for the minute it shows.
+local function to_draw_from(tree, now)
+  local moment = shared.animated and shared.tick or "minute " .. math.floor(now / 60)
+  return table.concat({ shared.version, moment, tree.drop_on or "", tree.top, tree.first_card }, ":")
+end
+
 local function redraw_if_changed(tree)
   local now = rex.time.now()
-  local moment = shared.animated and shared.tick or "minute " .. math.floor(now / 60)
-  local drawn_from = shared.version .. ":" .. moment .. ":" .. (tree.drop_on or "") .. ":" .. tree.top
-  if not tree.ready or tree.width == 0 or drawn_from == tree.drawn_from then return end
+  if not tree.ready or tree.width == 0 or to_draw_from(tree, now) == tree.drawn_from then return end
   tree.lines = (tree.panel and panel_lines or tree_lines)(tree, {
     tick = shared.tick, now = now, changed_at = shared.changed_at, pins = shared.store.pins, machines = shared.machines,
     beside = shared.beside, group = rows.group, git_of = function(terminal) return git.of(shared.git, terminal) end,
   })
-  tree.drawn_from = drawn_from
+  -- Not from before it was drawn: a tree scrolled past its end went back to it.
+  tree.drawn_from = to_draw_from(tree, now)
   local screen = draw.screen(tree.lines, tree.width, tree.height, tree.drop_on)
   pane.show(tree.id, tree.shown, screen)
   tree.shown = screen
@@ -628,6 +674,7 @@ local ON_FOCUSED = {
   issue = function(window, terminal) actions.open_issue(shared, window, terminal) end,
   issues = function(window, terminal) linear.open(shared, window, terminal) end,
   issue_beside = function(_, terminal) linear.open_beside(terminal) end,
+  prefix_keys = function(window, terminal) prefix.open(shared, window, terminal) end,
   menu = function(window, terminal) open_menu(trees[window.sidebar], { row = { kind = "chat", terminal = terminal } }, 1) end,
 }
 

@@ -68,7 +68,7 @@ function sizeIn([rows, columns, height, width]) {
 function typed(character) {
   if (character === " ") return key("space", " ");
   if (NAMED[character]) return key(NAMED[character]);
-  if (character < " ") return key(`ctrl-${String.fromCharCode(character.charCodeAt(0) + 96)}`, null, true);
+  if (character < " ") return key(`ctrl-${String.fromCharCode(character.charCodeAt(0) + (character < "\x1b" ? 96 : 64))}`, null, true);
   return key(character, character);
 }
 

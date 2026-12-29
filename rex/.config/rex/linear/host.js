@@ -41,8 +41,8 @@ function chatsFirst(terminals) {
 
 // ── what the hub reads ───────────────────────────────────────────────────────
 
-const { colors, ansi, foreground } = JSON.parse(readFileSync(`${MODS}/../themes/catppuccin-mocha.json`, "utf8"));
-const THEME = { ...colors, foreground, ...Object.fromEntries(ansi.map((color, i) => [`ansi${i}`, color])) };
+const { colors, ansi, foreground, background } = JSON.parse(readFileSync(`${MODS}/../themes/catppuccin-mocha.json`, "utf8"));
+const THEME = { ...colors, foreground, background, ...Object.fromEntries(ansi.map((color, i) => [`ansi${i}`, color])) };
 
 export const theme = () => THEME;
 export const props = () => ({ overlay: "hub", context: opened.kind === "context" });

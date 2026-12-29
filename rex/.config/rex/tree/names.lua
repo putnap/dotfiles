@@ -87,6 +87,10 @@ function M.popup_in(window)
   return labelled_in(window, M.POPUP)
 end
 
+function M.tool_in(window)
+  return labelled_in(window, M.TOOL)
+end
+
 function M.sidebar_in(window)
   return labelled_in(window, M.TREE)
 end

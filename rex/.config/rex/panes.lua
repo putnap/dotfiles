@@ -1,10 +1,10 @@
 -- ctrl+h/j/k/l move between panes, and through Neovim's own splits on the way; ctrl+shift and an arrow moves a border.
--- Others swap a pane with the one beside it, or go round the panes, past the tree and the project panel.
+-- Others swap a pane with the one beside it, go round the panes, or to the last one and back, past the tree and the
+-- project panel.
 local tree = require("tree.names")
 
 local M = {}
 
-local DIRECTIONS = { h = "left", j = "down", k = "up", l = "right" }
 -- Rects are shares of the tab, rounded.
 local TOUCHING = 0.002
 
@@ -155,26 +155,39 @@ local function resize(session, block, direction)
   return false
 end
 
+local function is_ours(place)
+  for _, block in ipairs((rex.session.list_blocks{ session_id = place.session_id } or {}).blocks or {}) do
+    if block.block_id == place.block_id then return tree.is_ours(block) end
+  end
+  return false
+end
+
+local MOST_STEPS = 20
+
+-- To the pane in focus before this one, in any tab or session; asked there, back to this one. Answers where it is:
+-- { session_id, window_id, block_id }, nil without one. Each step back moves the focus.
+function M.go_to_last(session, block)
+  local cursor
+  for _ = 1, MOST_STEPS do
+    local place = rex.call("server.focus_history.reverse", { cursor = cursor }) or {}
+    if not place.reversed then break end
+    if place.block_id ~= block and not is_ours(place) then return place end
+    cursor = place.cursor
+  end
+  rex.session.focus_block{ session_id = session, block_id = block }
+  return nil
+end
+
 local function runs_neovim(session, block)
   local process = rex.call("block.method", { session_id = session, block_id = block, method = "process", args = {} }) or {}
   return (process.foreground or {}).name == "nvim"
 end
 
-function M.bind_keys()
-  for key, direction in pairs(DIRECTIONS) do
-    -- false: the program in the pane gets the key.
-    rex.bind("ctrl+" .. key, function(ctx)
-      if runs_neovim(ctx.session_id, ctx.block_id) then return false end
-      return go(ctx.session_id, ctx.block_id, direction)
-    end)
-  end
-  for direction in pairs(RESIZES) do
-    rex.bind("ctrl+shift+" .. direction, function(ctx)
-      if runs_neovim(ctx.session_id, ctx.block_id) then return false end
-      return resize(ctx.session_id, ctx.block_id, direction)
-    end)
-  end
-end
+-- What a key does that may be meant for the program in the pane: false says it is, true that it was done.
+M.UNLESS_NEOVIM = {
+  focus_pane = function(session, block, direction) return not runs_neovim(session, block) and go(session, block, direction) end,
+  resize_pane = function(session, block, direction) return not runs_neovim(session, block) and resize(session, block, direction) end,
+}
 
 -- For the plugin: init.lua hears no events.
 function M.follow_neovim()

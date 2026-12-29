@@ -4,6 +4,7 @@
 set -euo pipefail
 . "$(dirname "$0")/rex-lab.sh"
 patch tree/actions.lua 'M.ask_app(window, "client.url.open", { url = url })' "rex.exec({ \"$lab/bin/open\", url })"
+patch tree/git.lua 'pull_requests = { seconds = 180' 'pull_requests = { seconds = 3'
 touch "$lab/opened"
 
 # transcript SESSION LINE...
@@ -52,6 +53,13 @@ click_panel "Merged and closed"
 until_true tells "#5 Earlier work" || failed "a click did not list those that landed"
 until_true tells "eng-7284" || failed "the changes in the worktree are not told"
 panel_screen | grep -F eng-7284 | grep -qF "+1" || failed "the lines changed are not told"
+# Amber while its checks run, green else.
+color_of() { here block capture -b "$(panel)" --format vt | grep -aF "#1" | grep -aF "Live orders" | grep -aoE '38[;:]2[;:]+[0-9]+[;:][0-9]+[;:][0-9]+' | tr ':' ';' | sed 's/;;/;/' | grep -v '69;71;90' | head -1; }
+[ "$(color_of)" = "38;2;166;227;161" ] || failed "an open pull request is not green but $(color_of)"
+sed -i.bak 's#open\\t\\t#open\\trunning\\t#' "$lab/bin/gh"
+grep -q running "$lab/bin/gh" || fail "the stand-in for gh has no running checks"
+until_amber() { [ "$(color_of)" = "38;2;250;179;135" ]; }
+until_true until_amber || until_true until_amber || until_true until_amber || failed "one whose checks run is not amber but $(color_of)"
 click_panel "#1 Live orders"
 until_true grep -qF "pull/1" "$lab/opened" || failed "a click did not open the pull request"
 
