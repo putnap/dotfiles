@@ -1,4 +1,4 @@
-// In Rex, a file path in Claude's reply is a link, and a click opens it in the tab's Neovim: rex-open tells Rex.
+// In Rex, a file path in Claude's reply is a link, and a click opens it in the tab's Neovim: rex-to-nvim tells Rex.
 // Fullscreen Claude gets the plain clicks; cmd-click stays Rex's own, and opens the file's default app.
 import type { EngineInterface, Register } from 'claude-code'
 import { placeAt, withLinks } from './paths'
@@ -39,6 +39,6 @@ async function isFile($: EngineInterface, path: string): Promise<string | undefi
 async function open($: EngineInterface, address: string): Promise<void> {
   const { path, line, column } = placeAt(address)
   const home = await $.env.get('HOME')
-  const told = await $.process.run([`${home}/.local/bin/rex-open`, path, String(line), String(column)])
+  const told = await $.process.run([`${home}/.local/bin/rex-to-nvim`, path, String(line), String(column)])
   if (told.exitCode !== 0) $.ui.toast(told.stderr.trim())
 }

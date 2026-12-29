@@ -33,10 +33,10 @@ test('paths become links, with their line and column', async ($, on) => {
   await ui.unmount()
 })
 
-test('a click hands rex-open the path as one plain argument', async ($, on) => {
+test('a click hands rex-to-nvim the path as one plain argument', async ($, on) => {
   const { ui, ran, links } = await reply($, on, 'See `src/it\'s | (a) "b".md:4`.')
   await ui.press({ key: 'reply', link: { href: links![0]! } })
-  expect(ran).toEqual([[`${HOME}/.local/bin/rex-open`, FILES[1]!, '4', '1']])
+  expect(ran).toEqual([[`${HOME}/.local/bin/rex-to-nvim`, FILES[1]!, '4', '1']])
   await ui.unmount()
 })
 

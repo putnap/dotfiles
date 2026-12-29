@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Has Rex open a file of this machine in the Neovim of this chat's tab, or in one that floats over the tab:
-#   rex-open <full path> [line] [column]
+#   rex-to-nvim <full path> [line] [column]
 # A page of this machine's ~/artifacts opens on the Mac, in the browser, when this is another machine.
 # Rex's tree on the Mac (rex/.config/rex/tree/clicked.lua) hears of it through the chat's terminal. Any text in a terminal
 # could say the same, so all that is said is an id: the path waits in a file only this account can read, and Neovim reads
@@ -8,7 +8,7 @@
 set -euo pipefail
 
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}
-REQUESTS=$STATE/rex-open
+REQUESTS=$STATE/rex-to-nvim
 
 main() {
   case ${1:-} in
@@ -16,7 +16,7 @@ main() {
     --float) float "${2:-}" ;;
     --page) page "${2:-}" ;;
     /*) ask "$1" "${2:-0}" "${3:-1}" ;;
-    *) fail "usage: rex-open <full path> [line] [column]" ;;
+    *) fail "usage: rex-to-nvim <full path> [line] [column]" ;;
   esac
 }
 
@@ -74,6 +74,6 @@ own_terminal() {
   return 1
 }
 
-fail() { echo "rex-open: $1" >&2; exit 1; }
+fail() { echo "rex-to-nvim: $1" >&2; exit 1; }
 
 main "$@"

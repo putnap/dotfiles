@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# A path clicked in a chat's reply, on throwaway servers: rex-open, as Claude's mod runs it, has the file opened at its line
+# A path clicked in a chat's reply, on throwaway servers: rex-to-nvim, as Claude's mod runs it, has the file opened at its line
 # in the tab's real Neovim, here and on another machine, or in one that floats; whatever is in the path, it is only a path;
 # and text in a terminal that says the same opens nothing.
 set -euo pipefail
 . "$(dirname "$0")/rex-lab.sh"
-patch tree/clicked.lua '$HOME/.local/bin/rex-open' "$repo/agents/.local/bin/rex-open"
+patch tree/clicked.lua '$HOME/.local/bin/rex-to-nvim' "$repo/agents/.local/bin/rex-to-nvim"
 # The page opener has its own test: rex-page.sh.
 printf '#!/bin/bash\necho "$1 $("${@:3}")" >> "%s/pages"\n' "$lab" > "$lab/config/tree/page.sh"
 # Neovim's config alone: other programs write theirs where they find none.
@@ -12,14 +12,14 @@ mkdir "$lab/xdg"; ln -s "$repo/nvim/.config/nvim" "$lab/xdg/nvim"
 export XDG_CONFIG_HOME=$lab/xdg
 start_servers
 
-# A chat that runs rex-open on the file named in its next line, as the mod does on a click: without a terminal of its own.
+# A chat that runs rex-to-nvim on the file named in its next line, as the mod does on a click: without a terminal of its own.
 mkdir "$lab/chat" "$lab/files"
 cat > "$lab/chat/claude" <<CHAT
 #!/bin/bash
 printf '\033]0;✳ Paths\007\033]7501;state=idle:app=claude-code\033\\\\'
 while read -r line column; do
   if [ "\$line" = say ]; then printf '%b' "\$column"; continue; fi
-  perl -MPOSIX=setsid -e 'fork and do { wait; exit }; setsid(); exec @ARGV' "$repo/agents/.local/bin/rex-open" "\$(cat "$lab/clicked")" "\$line" "\$column" >> "$lab/said" 2>&1
+  perl -MPOSIX=setsid -e 'fork and do { wait; exit }; setsid(); exec @ARGV' "$repo/agents/.local/bin/rex-to-nvim" "\$(cat "$lab/clicked")" "\$line" "\$column" >> "$lab/said" 2>&1
 done
 CHAT
 chmod +x "$lab/chat/claude"
@@ -88,14 +88,14 @@ until_true shows_file plain.txt || fail "the file did not open again"
 shell=$(here split -s "$session" -b "$chat" --split below --json -- /bin/bash -c 'while read -r text; do printf "%b" "$text"; done' | jq -r '.block_id // .block_ids[0]')
 type_into() { here block call write "$(jq -n --arg data "$2"$'\r' '{$data}')" -s "$session" -b "$1" >/dev/null; }
 said() { printf '%s' "\\033]7501;state=idle:id=open-file/$1\\033\\\\"; }
-request() { printf '1 1\n%s' "$2" > "$lab/state/rex-open/$1"; }
+request() { printf '1 1\n%s' "$2" > "$lab/state/rex-to-nvim/$1"; }
 none=$(printf '0%.0s' $(seq 32)); folder=${none//0/1}; waits=${none//0/2}
 request "$folder" "$lab/files"; request "$waits" "$lab/files/+qall"
 sleep 1; here focus -s "$session" "$chat" >/dev/null
 type_into "$chat" "say $(said "$none")"; opens_nothing plain.txt || fail "a request nobody made did something"
 type_into "$chat" "say $(said "$folder")"; opens_nothing plain.txt || fail "a folder was opened"
 type_into "$shell" "$(said "$waits")"; opens_nothing plain.txt || fail "text printed in a shell opened a file"
-[ -f "$lab/state/rex-open/$waits" ] || fail "text printed in a shell reached a request"
+[ -f "$lab/state/rex-to-nvim/$waits" ] || fail "text printed in a shell reached a request"
 type_into "$chat" "say $(said "$waits")"; until_true shows_file +qall || fail "the test's own signal is not one that works"
 here session kill "$session" >/dev/null 2>&1 || here session close "$session" >/dev/null 2>&1 || true
 until_true test "$(neovims)" = 0 || rm -f "$lab"/state/nvim/rex/*

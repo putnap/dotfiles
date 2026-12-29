@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A page of another machine's ~/artifacts, clicked in Rex: this Mac's copy opens, fetched first when it isn't here; and the
-# other machine can have nothing else opened. rex-open there names the page. With stand-ins for rsync, open and osascript.
+# other machine can have nothing else opened. rex-to-nvim there names the page. With stand-ins for rsync, open and osascript.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 lab=$(mktemp -d)
@@ -31,11 +31,11 @@ for other in ../secret.html /etc/hosts notes/../../secret.html run.command '-a.h
   opened "" || fail "$other was opened"
 done
 
-# What rex-open there answers: only once, and only for an id.
-rex_open() { env HOME="$lab/devbox" XDG_STATE_HOME="$lab/state" bash "$repo/agents/.local/bin/rex-open" "$@"; }
-mkdir -p "$lab/state/rex-open"; id=$(printf 'a%.0s' $(seq 32))
-printf '0 1\n%s' "$lab/devbox/artifacts/notes/plan.html" > "$lab/state/rex-open/$id"
-[ "$(rex_open --page "$id")" = notes/plan.html ] || fail "rex-open did not name the page"
-if rex_open --page "$id" 2>/dev/null; then fail "a request was answered twice"; fi
-if rex_open --page ../rex-open 2>/dev/null; then fail "a request was found by a path"; fi
+# What rex-to-nvim there answers: only once, and only for an id.
+rex_to_nvim() { env HOME="$lab/devbox" XDG_STATE_HOME="$lab/state" bash "$repo/agents/.local/bin/rex-to-nvim" "$@"; }
+mkdir -p "$lab/state/rex-to-nvim"; id=$(printf 'a%.0s' $(seq 32))
+printf '0 1\n%s' "$lab/devbox/artifacts/notes/plan.html" > "$lab/state/rex-to-nvim/$id"
+[ "$(rex_to_nvim --page "$id")" = notes/plan.html ] || fail "rex-to-nvim did not name the page"
+if rex_to_nvim --page "$id" 2>/dev/null; then fail "a request was answered twice"; fi
+if rex_to_nvim --page ../rex-to-nvim 2>/dev/null; then fail "a request was found by a path"; fi
 echo ok

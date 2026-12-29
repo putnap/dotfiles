@@ -637,6 +637,7 @@ heard.listen(shared.ears, changed)
 reports.listen(shared.store)
 panes.follow_neovim()
 clicked.listen(shared)
+linear.listen()
 pane.listen(function(block, what, x, y, pressed_at)
   local tree = trees[block]
   if what == "ready" and not tree then ready_early[block] = true end

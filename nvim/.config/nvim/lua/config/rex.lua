@@ -22,9 +22,9 @@ function M.listen()
     pcall(vim.fn.serverstart, socket)
 end
 
--- What rex-open wrote (agents/.local/bin/rex-open): the line and column, then the path to the end of the file.
+-- What rex-to-nvim wrote (agents/.local/bin/rex-to-nvim): the line and column, then the path to the end of the file.
 local function take_request(id)
-    local name = vim.fs.dirname(vim.fn.stdpath("state")) .. "/rex-open/" .. id
+    local name = vim.fs.dirname(vim.fn.stdpath("state")) .. "/rex-to-nvim/" .. id
     local file = assert(io.open(name))
     local line, column = file:read("*n", "*n")
     file:read("*l")

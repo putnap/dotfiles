@@ -56,13 +56,26 @@ function M.open(shared, window, terminal)
   end)
 end
 
+local beside = {} -- { block of an issue's pane = its session }
+
 function M.open_beside(terminal)
   local made, problem = rex.session.new_split{
     session_id = terminal.session, anchor_id = terminal.block, direction = "horizontal", side = "after", focus = true,
     layout = { block = { flavor = names.SHELL, options = { shell = "none", command = { "/bin/bash", names.FOLDER .. "/" .. START, "context", "/dev/null", WORLD, terminal.block } } } },
   }
   if problem then rex.log("warn", "tree: could not show the issue: " .. problem) return end
+  beside[made.block_ids[1]] = terminal.session
   rex.session.disown_block{ session_id = terminal.session, block_ids = made.block_ids }
+end
+
+-- Rex keeps a pane whose program ended within half a second, as q pressed at once does.
+function M.listen()
+  rex.on("terminal.child_exited", function(_, event)
+    local session = beside[event.block_id]
+    if not session then return end
+    beside[event.block_id] = nil
+    rex.call("block.close", { session_id = session, block_id = event.block_id })
+  end)
 end
 
 return M

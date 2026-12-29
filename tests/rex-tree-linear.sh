@@ -257,6 +257,15 @@ press_key "$wolt" issue_beside
 until_true beside || fail "the chat's issue is not shown beside it"
 here block call write '{"data":"q"}' -b "$pane" >/dev/null
 until_true gone || fail "q does not close the pane"
+# At once too: Rex keeps a pane whose program ended within half a second.
+opened_beside() { pane=$(comm -13 <(echo "$before") <(blocks | sort)); [ -n "$pane" ]; }
+for i in 1 2 3; do
+  before=$(blocks | sort)
+  press_key "$wolt" issue_beside
+  until_true opened_beside || fail "the issue's pane does not open again"
+  here block call write '{"data":"q"}' -b "$pane" >/dev/null
+  until_true gone || fail "q pressed at once leaves a dead pane"
+done
 
 # M merges once said yes to, and offers to remove the worktree.
 open_hub "$main"

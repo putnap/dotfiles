@@ -1,6 +1,6 @@
 -- A file path clicked in a chat's reply (rex/.config/rex/open-paths) opens in the Neovim of the same tab and machine,
 -- or in one that floats over the tab. The chat says only the id of a request: the path is in a file on its machine, which
--- rex-open reads there (agents/.local/bin/rex-open).
+-- rex-to-nvim reads there (agents/.local/bin/rex-to-nvim).
 local names = require("tree.names")
 local rows = require("tree.rows")
 local background = require("tree.background")
@@ -8,12 +8,12 @@ local tools = require("tools")
 
 local M = {}
 
-local REX_OPEN = 'exec "$HOME/.local/bin/rex-open" "$@"'
+local REX_TO_NVIM = 'exec "$HOME/.local/bin/rex-to-nvim" "$@"'
 -- A Neovim on a far machine takes a moment to open the file and say so.
 local SHOWN_WITHIN = 15
 
-local function rex_open(...)
-  return { "sh", "-c", REX_OPEN, "sh", ... }
+local function rex_to_nvim(...)
+  return { "sh", "-c", REX_TO_NVIM, "sh", ... }
 end
 
 local function machine_of(shared, terminal)
@@ -37,16 +37,16 @@ end
 -- asked: { [a Neovim's block] = when it was sent a file }: only such a one may take the focus.
 local function open_file(shared, asked, chat, id)
   local neovim = neovim_beside(shared, chat)
-  if not neovim then return tools.open({ session_id = chat.session }, { host = chat.host, command = rex_open("--float", id) }) end
+  if not neovim then return tools.open({ session_id = chat.session }, { host = chat.host, command = rex_to_nvim("--float", id) }) end
   asked[neovim.block] = rex.time.now()
-  background.start(background.on(machine_of(shared, chat), rex_open("--in", id, tostring(neovim.pid))), SHOWN_WITHIN, "/dev/null")
+  background.start(background.on(machine_of(shared, chat), rex_to_nvim("--in", id, tostring(neovim.pid))), SHOWN_WITHIN, "/dev/null")
 end
 
 -- An agent's page is for the browser, which is on this Mac.
 local function open_page(shared, _, chat, id)
   local machine = machine_of(shared, chat)
   local words = { "/bin/bash", names.FOLDER .. "/page.sh", machine.label, machine.ssh or "" }
-  for _, word in ipairs(background.on(machine, rex_open("--page", id))) do words[#words + 1] = word end
+  for _, word in ipairs(background.on(machine, rex_to_nvim("--page", id))) do words[#words + 1] = word end
   background.start(words, 60, "/dev/null")
 end
 
