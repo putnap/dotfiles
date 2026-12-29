@@ -1,11 +1,13 @@
--- What each terminal says of itself: its title, state, folder and size. It is asked once, when first seen, and
--- then listened to: asking a far machine takes a round trip a question, too slow to repeat for every chat.
+-- What each terminal says of itself: its title, state, folder, size, ports, and how its chat is brought back. It is
+-- asked once, when first seen, and then listened to: asking a far machine takes a round trip a question, too slow to
+-- repeat for every chat.
+local names = require("tree.names")
 local tabs = require("tree.tabs")
 local agents = require("tree.agents")
 
 local M = {}
 
-local NOTHING = { title = "", folder = "", tab_requests = {}, pixels = 0 }
+local NOTHING = { title = "", folder = "", tab_requests = {}, pixels = 0, ports = {} }
 
 -- said: { block = what it said }. stale: { block = true } to ask again. asking: { block = true } while it is asked.
 function M.new()
@@ -25,8 +27,26 @@ local function root_record(status)
   return {}
 end
 
-local function pixels_of(size)
-  return (size.columns or 0) * (size.cell_width_px or 0)
+-- The command that brings its agent back once it ended.
+local function resume_in(records)
+  for _, record in ipairs(records or {}) do
+    if record.chosen and record.command then return record.command end
+  end
+  return nil
+end
+
+-- { { port, program } }, each port once. An agent listens for its editor, which is no server of yours.
+local function servers_in(answer)
+  local process_of, servers, seen = {}, {}, {}
+  for _, process in ipairs(answer.processes or {}) do process_of[process.pid] = process end
+  for _, port in ipairs(answer.ports or {}) do
+    local process = process_of[port.pid] or { name = "" }
+    if not seen[port.port] and not agents.is_agent(process) then
+      seen[port.port] = true
+      servers[#servers + 1] = { port = port.port, program = (process.script or process.name):match("[^/]*$") }
+    end
+  end
+  return servers
 end
 
 -- What the tree shows of it follows from what it said: its title, its running program and its own report.
@@ -45,7 +65,8 @@ local function ask(block)
   local said = {
     full_title = (terminal:title{} or {}).title or "", running = running, report = root_record(status),
     folder = running.cwd or process.home or "", tab_requests = tabs.requests_in(status.records),
-    pixels = pixels_of(terminal:size{} or {}),
+    pixels = names.pixels(terminal:size{} or {}), ports = servers_in(terminal:ports{} or {}),
+    resume = resume_in((terminal:program_resume_records{} or {}).records),
   }
   conclude(said)
   return said
@@ -100,7 +121,16 @@ function M.listen(heard, changed)
     return said.folder ~= folder or said.state ~= state
   end)
   on("size_changed", function(said, event)
-    said.pixels = pixels_of(event)
+    said.pixels = names.pixels(event)
+    return true
+  end)
+  on("ports_changed", function(said, event)
+    said.ports = servers_in(event)
+    return true
+  end)
+  -- The event leaves the commands out, as they can hold secrets.
+  on("program_resume_changed", function(_, event)
+    heard.stale[event.block_id] = true
     return true
   end)
   on("program_status_removed", function(_, event)

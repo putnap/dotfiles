@@ -127,6 +127,12 @@
               if [[ -f "/opt/homebrew/bin/brew" ]] then
                 eval "$(/opt/homebrew/bin/brew shellenv)"
               fi
+
+              # A chat Rex starts reads no .zshrc, and the fixed PATH above drops the folder of Rex's own `rex`.
+              path+=("$HOME/.local/bin")
+              if [[ -n "$REX_BIN_DIR" ]] then
+                path=("$REX_BIN_DIR" $path)
+              fi
               
               function nixr() {
                 # Anonymous GitHub API calls cap at 60/hour, which the input checks exhaust.

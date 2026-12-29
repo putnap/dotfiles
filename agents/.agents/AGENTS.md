@@ -130,7 +130,13 @@ Start Claude in a repository, `dotfiles` say, where it already trusts the folder
 
 ## In Rex
 
-When `$REX_BLOCK` is set you are in Rex, and the user looks there, not in herdr: never use `hc`. Start what the sections above give to `hc run`, and every further Claude session, with `rex-tab <name> --cwd <dir> -- <command>`. It starts a session of its own in your project, on your machine, and prints its block. Read that with `rex capture -b <block>`, type into it with `rex send --submit -b <block> '<text>'`, stop it with `rex block close <block>`. If `rex-tab` fails, say so; don't fall back to `hc`. A "project" in Rex is a heading in the tree beside you: every session of that name.
+When `$REX_BLOCK` is set you are in Rex, and the user looks there, not in herdr: never use `hc`. A "project" in Rex is a heading in the tree beside you: every session whose name starts with it ("Orders › Fix the rounding").
+
+- **Start** what the sections above give to `hc run`, and every further Claude session, with `rex-tab <name> --cwd <dir> -- <command>`. It starts a session of its own in your project, on your machine, and prints its block. If it fails, say so; don't fall back to `hc`.
+- **On another machine** Rex is connected to (`mac` or `devbox`; `papulab` has no Rex yet): put `--on <machine>` before `--`; `--cwd` is then a folder there. From another machine than the Mac, the user first has to allow it in a popup on the Mac, so tell them, and allow the command 2 minutes.
+- **To hear back**, on any machine, have the new session's prompt say to run `rex-tab --report '<report>'`. It is typed to you, and only to you; if you have a question open, once that is answered.
+- **Read, type, stop:** `rex capture -s <block> -b <block> --trim`, `rex send --submit -s <block> -b <block> '<text>'`, `rex block close -s <block> <block>`. The block goes in twice, as `rex` looks only in your own session without `-s`. On the Mac this works for every session you started; on another machine only for those started there without `--on`.
+- **If `rex` or `rex-tab` is not found**, they are `"$REX_BIN_DIR/rex"` and `~/.local/bin/rex-tab`.
 
 ## Instruct shorthand
 

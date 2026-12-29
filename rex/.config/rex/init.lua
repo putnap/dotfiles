@@ -1,5 +1,8 @@
 -- Rex on the Mac: every session lives here, its terminals on any machine, the tree beside each.
 local tree = require("tree.names")
+local chat = require("chat")
+local tools = require("tools")
+local panes = require("panes")
 
 -- As ssh knows them. A machine needs only Rex installed, not this file.
 for _, machine in ipairs({ "devbox", "papulab" }) do
@@ -13,15 +16,22 @@ local function call(result, problem)
   return result
 end
 
--- The tree of the tab in view, which knows every other tab's terminals too. It learns of a new focus only each
--- second, so it is told the one there is now.
-local function ask_tree(ctx, method, by)
+local function in_focus(ctx)
   local view = call(rex.session.view{ session_id = ctx.session_id })
   for _, window in ipairs(view.windows or {}) do
-    local sidebar = window.window_id == view.active_window_id and tree.sidebar_in(window)
-    if sidebar then return call(rex.block(sidebar):call(method, { focused = window.focused_block_id, by = by })) end
+    if window.window_id == view.active_window_id then return window.focused_block_id end
   end
-  error("this tab has no tree yet", 0)
+  return nil
+end
+
+-- Asks the tree about the terminal in focus. It learns of a new focus only a moment later, so it is told the one there
+-- is now.
+local function ask_tree(ctx, method, args)
+  args.focused = in_focus(ctx)
+  for _, block in ipairs(call(rex.session.list_blocks{ session_id = ctx.session_id }).blocks) do
+    if block.flavor == tree.KEEPER then return call(rex.block(block.block_id):call(method, args)) end
+  end
+  error("this session has no tree yet", 0)
 end
 
 local function go_to(terminal)
@@ -29,108 +39,128 @@ local function go_to(terminal)
   rex.client.queue("session.select", { session_id = terminal.session, window_id = terminal.window })
 end
 
-local function open_tab(session, terminal)
-  call(rex.session.new_window{ session_id = session, layout = tree.beside_sidebar(terminal) })
+local function open_tab(ctx, here, terminal)
+  call(rex.session.new_window{ session_id = ctx.session_id, layout = tree.beside_sidebar(terminal, here.tree_share) })
 end
 
-local function project_of(ctx)
-  return call(rex.session.view{ session_id = ctx.session_id }).label
+-- What the tree does itself, with a popup or in the app that shows it.
+local ASKS = {
+  { "search", "Go to a chat…" }, { "past_sessions", "Past sessions: resume or fork one…" },
+  { "new_chat", "New chat…" }, { "new_shell", "New shell…" }, { "new_project", "New project…" },
+  { "rename_project", "Rename project…" }, { "pin", "Pin or unpin this chat" }, { "menu", "What to do with this chat…" },
+  { "review", "Review this chat's changes, or close the review" }, { "answer_notes", "Have the chat answer the review's notes" },
+  { "pull_request", "Open the pull request" }, { "issue", "Open the Linear issue" },
+  { "issues", "Linear issues…" }, { "issue_beside", "Show this chat's Linear issue beside it" },
+  { "pick_worktree", "Open or make a worktree…" }, { "remove_worktree", "Delete this worktree…" },
+  { "show_or_hide_panel", "Show or hide the project panel" },
+}
+for _, asks in ipairs(ASKS) do
+  rex.action{ name = asks[1], title = asks[2], run = function(ctx) ask_tree(ctx, "ask", { what = asks[1] }) end }
 end
 
--- A chat is a session of its own, named for its project: the tree groups them by that name.
-local function start(project, terminal)
-  local session = call(rex.session.create{ label = project, initial_windows = { { layout = tree.beside_sidebar(terminal) } } })
-  rex.client.queue("session.select", { session_id = session.session_id })
+-- by: how many places on; the project's number for tree_project.
+local GOES = {
+  { "tree_step", "step", "Next chat in the tree", { by = "integer" } },
+  { "tree_step_inbox", "step_inbox", "Next chat that wants you", { by = "integer" } },
+  { "tree_project", "project", "Go to a project", { by = "integer" } },
+  { "tree_step_project", "step_project", "Next project", { by = "integer" } },
+  { "tree_next_waiting", "next_waiting", "Go to the next chat that waits for you", {} },
+  { "tree_latest_waiting", "latest_waiting", "Go to the chat that came to want you last", {} },
+}
+for _, goes in ipairs(GOES) do
+  local name, to, title, args = goes[1], goes[2], goes[3], goes[4]
+  rex.action{
+    name = name, title = title, args = args, repeats = args.by ~= nil,
+    run = function(ctx, given)
+      local terminal = ask_tree(ctx, "go", { to = to, by = given.by }).terminal
+      if terminal then go_to(terminal) end
+    end,
+  }
 end
-
--- "Where": every folder a terminal is in now, and each machine's home.
-local function pick_place(ctx, title)
-  local places, items = ask_tree(ctx, "places").places, {}
-  for i, place in ipairs(places) do
-    items[i] = { id = tostring(i), title = place.name, subtitle = place.machine .. " · " .. place.folder, icon = "folder" }
-  end
-  local chosen = rex.ui.pick{ title = title, placeholder = "Machine or folder", items = items }
-  return chosen and places[tonumber(chosen)]
-end
-
-rex.action{
-  name = "new_chat", title = "New chat…",
-  run = function(ctx)
-    local place = pick_place(ctx, "New chat in")
-    if place then start(project_of(ctx), { host = place.host, cwd = place.folder, command = { "claude" } }) end
-  end,
-}
-
-rex.action{
-  name = "new_shell", title = "New shell…",
-  run = function(ctx)
-    local place = pick_place(ctx, "New shell in")
-    if place then start(project_of(ctx), { host = place.host, cwd = place.folder }) end
-  end,
-}
-
-rex.action{
-  name = "new_tab", title = "New tab here",
-  run = function(ctx) open_tab(ctx.session_id, ask_tree(ctx, "here")) end,
-}
-
--- A project starts as one session, a shell at home.
-rex.action{
-  name = "new_project", title = "New project…",
-  run = function()
-    local name = rex.ui.input{ title = "New project", placeholder = "Name" }
-    if name and name ~= "" then start(name, {}) end
-  end,
-}
-
-rex.action{
-  name = "rename_project", title = "Rename project…",
-  run = function(ctx)
-    local project = project_of(ctx)
-    local name = rex.ui.input{ title = "Rename project", placeholder = project }
-    if not name or name == "" then return end
-    for _, session in ipairs(call(rex.session.list{}).sessions) do
-      if session.label == project then call(rex.session.set_label{ session_id = session.session_id, label = name }) end
-    end
-  end,
-}
-
-rex.action{
-  name = "tree_step", title = "Next chat in the tree", args = { by = "integer" }, repeats = true,
-  run = function(ctx, args)
-    local terminal = ask_tree(ctx, "step", args.by).terminal
-    if terminal then go_to(terminal) end
-  end,
-}
-
-rex.action{
-  name = "tree_next_waiting", title = "Go to the next chat that waits for you",
-  run = function(ctx)
-    local terminal = ask_tree(ctx, "next_waiting").terminal
-    if not terminal then error("no chat waits for you", 0) end
-    go_to(terminal)
-  end,
-}
 
 rex.action{
   name = "tree_toggle", title = "Narrow or widen the tree",
-  run = function(ctx) ask_tree(ctx, "toggle") end,
+  run = function(ctx) ask_tree(ctx, "toggle", {}) end,
 }
+
+rex.action{
+  name = "swap_pane", title = "Swap this pane with the one beside it", args = { direction = "string" }, repeats = true,
+  run = function(ctx, given) panes.swap(ctx.session_id, in_focus(ctx), given.direction) end,
+}
+
+rex.action{
+  name = "next_pane", title = "Next pane", repeats = true,
+  run = function(ctx) panes.go_to_next(ctx.session_id, in_focus(ctx)) end,
+}
+
+-- What floats over a tab goes alone.
+rex.action{
+  name = "close_tab", title = "Close the tab",
+  run = function(ctx)
+    for _, block in ipairs(call(rex.session.list_blocks{ session_id = ctx.session_id }).blocks) do
+      if block.block_id == ctx.block_id and tree.floats(block) then
+        return call(rex.call("block.close", { session_id = ctx.session_id, block_id = ctx.block_id }))
+      end
+    end
+    rex.client.queue("client.tab.close")
+  end,
+}
+
+-- Each gets the terminal in focus, as the tree's `here` tells it.
+local WITH_THIS_TERMINAL = {
+  { "new_tab", "New tab here", function(ctx, here) open_tab(ctx, here, { host = here.host, cwd = here.cwd }) end },
+  { "claude_in_tab", "Claude in a new tab here", function(ctx, here) open_tab(ctx, here, { host = here.host, cwd = here.cwd, command = { "claude" } }) end },
+  { "claude_beside", "Claude beside this pane", function(ctx, here) chat.beside(ctx, here, { host = here.host, cwd = here.cwd, command = { "claude" } }) end },
+  { "fork_beside", "Fork this chat beside it", function(ctx, here) chat.beside(ctx, here, chat.fork_of(here)) end },
+  { "fork_in_tab", "Fork this chat into a tab", function(ctx, here) open_tab(ctx, here, chat.fork_of(here)) end },
+  { "rename_chat", "Rename this Claude session…", function(_, here) chat.rename(here) end },
+  { "chat_terminal", "The chat's terminal, and back", function(ctx, here)
+    local other = chat.next_terminal(ctx, here)
+    if other then call(rex.session.focus_block{ session_id = ctx.session_id, block_id = other })
+    else open_tab(ctx, here, { host = here.host, cwd = here.cwd }) end
+  end },
+  { "lazygit", "lazygit", function(ctx, here) tools.open(ctx, { host = here.host, cwd = here.cwd, command = { "lazygit" } }) end },
+  { "github_dashboard", "GitHub dashboard", function(ctx, here) tools.open(ctx, { host = here.host, cwd = here.cwd, command = { "gh-dash" } }) end },
+  { "artifacts", "The agents' pages…", function(ctx) tools.artifacts(ctx) end },
+}
+for _, does in ipairs(WITH_THIS_TERMINAL) do
+  rex.action{ name = does[1], title = does[2], run = function(ctx) does[3](ctx, ask_tree(ctx, "here", {})) end }
+end
 
 -- The app keeps its settings itself, so this is run once on each Mac. Balancing splits would undo
 -- the tree's width.
 local HERDR_LOOK = {
+  { "client.setting.interface.appearance.style", "glass" },
+  { "client.setting.interface.appearance.tint", true },
   { "client.setting.interface.toolbar.layout", "above" },
   { "client.setting.interface.toolbar.auto_hide_toolbar", "always_show" },
   { "client.setting.interface.panes.headers", "hidden" },
   { "client.setting.interface.panes.density", "compact" },
   { "client.setting.interface.splits_focus.autobalance", false },
+  -- A click gives the tree the focus for a moment. Whatever looks different on the pane in focus, or on its tab, blinks then.
+  { "client.setting.interface.inactive_panes.content_opacity", 100 },
+  { "client.setting.interface.inactive_panes.surface_opacity", 100 },
+  { "client.setting.interface.tabs.count", 0 },
+  { "client.setting.terminal.titles.prefer_generated", false },
   -- Text as in ~/.config/ghostty/config. The line height is the percent added to a line.
   { "client.setting.terminal.typography.font", "Maple Mono NF" },
   { "client.setting.terminal.typography.size", 13 },
   { "client.setting.terminal.typography.line_height", 20 },
   { "client.setting.terminal.advanced_fonts.smoothing", true },
   { "client.setting.terminal.colors.display_p3", true },
+  -- What can follow ctrl+\, as herdr's list of it.
+  { "client.setting.terminal.keyboard.sequence_hints", true },
+}
+
+-- Glass one can see through, in panes too. No action sets these yet: Rex reads them as it starts.
+local SEE_THROUGH = {
+  { "rex.developer-mode-enabled", "-bool", "true" },
+  { "Workspace.experiments.isAdvancedAppearanceEnabled", "-bool", "true" },
+  { "Workspace.usesAdvancedCustomization", "-bool", "true" },
+  { "Workspace.windowTransparencyPercent", "-int", "20" },
+  -- What is behind a window distracts when one can make it out: as blurred as Rex can, in fainter colors.
+  { "Workspace.windowBlurPercent", "-int", "200" },
+  { "Workspace.windowSaturationPercent", "-int", "50" },
 }
 
 -- Rex has no Catppuccin of its own; it can import Ghostty's.
@@ -138,39 +168,13 @@ local CATPPUCCIN = "/Applications/Ghostty.app/Contents/Resources/ghostty/themes/
 
 rex.action{
   name = "herdr_look", title = "herdr look",
-  description = "Your font and theme, tabs above, without Rex's sidebar and pane headers",
+  description = "Your font and theme, tabs above, without Rex's sidebar and pane headers; the glass once Rex is opened anew",
   run = function()
     for _, setting in ipairs(HERDR_LOOK) do rex.client.queue(setting[1], { value = setting[2] }) end
     rex.client.queue("client.theme.import", { path = CATPPUCCIN })
+    for _, setting in ipairs(SEE_THROUGH) do rex.exec({ "defaults", "write", "com.superlogical.rex", table.unpack(setting) }) end
   end,
 }
 
--- herdr's keys.
-rex.bind("cmd+n", "new_chat")
-rex.bind("cmd+shift+n", "new_shell")
-rex.bind("cmd+t", "new_tab")
-rex.bind("cmd+b", "tree_toggle")
-rex.bind("cmd+e", "tree_next_waiting")
-rex.bind("shift+down", "tree_step", { by = 1 })
-rex.bind("shift+up", "tree_step", { by = -1 })
-
--- tmux's keys, from ~/.config/tmux/tmux.conf. Its prefix is ctrl+\, and shift+up and shift+down stay the tree's.
-rex.bind("ctrl+\\>ctrl+\\", "pane.send_key", { key = "ctrl+\\" })
-rex.bind("ctrl+\\>r", "client.config.reload")
-rex.bind("shift+left", "client.tab.previous")
-rex.bind("shift+right", "client.tab.next")
-rex.bind("ctrl+\\>-", "pane.split", { direction = "down" })
-rex.bind("ctrl+\\>shift+\\", "pane.split", { direction = "right" })
-rex.bind("ctrl+\\>\\", "pane.split", { direction = "right" })
-rex.bind("ctrl+shift+\\", "pane.split", { direction = "right" })
-rex.bind("ctrl+shift+-", "pane.split", { direction = "down" })
-rex.bind("ctrl+shift+=", "pane.move_to_new_tab")
-rex.bind("ctrl+\\>shift+t", "client.tab.rename")
-rex.bind("ctrl+\\>shift+w", "rename_project")
-rex.bind("ctrl+\\>shift+k", "pane.move", { direction = "up" })
-rex.bind("ctrl+\\>shift+j", "pane.move", { direction = "down" })
-
-require("panes").bind_keys()
-
--- Ghostty's keys, from ~/.config/ghostty/config.
-rex.bind("ctrl+v", "pane.paste")
+require("keys").bind_all()
+panes.bind_keys()

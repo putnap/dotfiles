@@ -5,8 +5,9 @@ local M = {}
 local PROGRAMS = { claude = true, codex = true, opencode = true, pi = true }
 local WAITS_FOR = { permission = "needs approval", question = "has a question", auth = "needs a login" }
 
-local function is_agent(running)
-  for _, name in ipairs({ running.argv0 or "", running.name or "", running.invoked_path or "" }) do
+-- process: as Rex describes one.
+function M.is_agent(process)
+  for _, name in ipairs({ process.argv0 or "", process.name or "", process.invoked_path or "" }) do
     if PROGRAMS[name:match("([^/]+)$")] then return true end
   end
   return false
@@ -22,7 +23,7 @@ end
 -- Rex drops a "done" once it has been seen, and the agent says nothing more until its next turn.
 function M.state(reported, running, title)
   if reported then return reported end
-  if is_agent(running) then return state_in(title) end
+  if M.is_agent(running) then return state_in(title) end
   return nil
 end
 

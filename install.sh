@@ -577,10 +577,10 @@ with_nix_path() {
 
 is_role() { [[ "$ROLE" == "$1" ]]; }
 
-# The packages that work on Linux: the shell, its tools' settings, and the agents' (linked by agent-setup).
+# The packages that work on Linux: the shells, their tools' settings, and the agents' (linked by agent-setup).
 # The rest are macOS apps (aerospace, ghostty, herdr-app, karabiner, sketchybar, zen), Nix, this Mac's ssh, or
 # lazygit, whose package holds macOS's path (.zshrc points lazygit at the same file elsewhere).
-LINUX_PACKAGES=(zsh ohmyposh atuin nvim btop yazi tmux mise markdownlint herdr-core)
+LINUX_PACKAGES=(bash zsh ohmyposh atuin nvim btop yazi tmux mise markdownlint herdr-core)
 
 # mise and the tools it installs on PATH, as a new login shell would have them.
 with_linux_tools_path() {

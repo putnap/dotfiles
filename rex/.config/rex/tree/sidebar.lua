@@ -6,15 +6,43 @@ local rows = require("tree.rows")
 local draw = require("tree.draw")
 local windows = require("tree.windows")
 local tabs = require("tree.tabs")
+local git = require("tree.git")
+local background = require("tree.background")
+local said = require("tree.said")
+local work = require("tree.work")
+local shelves = require("tree.shelves")
+local foot = require("tree.foot")
+local panel = require("tree.panel")
+local popup = require("tree.popup")
+local pane = require("tree.pane")
+local store = require("tree.store")
+local chats = require("tree.chats")
+local ready = require("tree.ready")
+local reports = require("tree.reports")
+local actions = require("tree.actions")
+local menu = require("tree.menu")
+local linear = require("tree.linear")
+local past = require("tree.past")
+local clicked = require("tree.clicked")
 local panes = require("panes")
 
 local shared = {
   sessions = {}, windows = {}, terminals = {}, machines = {},
+  ended = {},        -- the projects' chats that ended (chats.lua)
+  store = store.load(),
+  looks = ready.new(),
   ears = heard.new(),
-  since = {},        -- { block = when it began working }
-  last_focused = {}, -- { window = its terminal last in focus }: clicking the tree focuses the tree
+  git = git.new(),
+  said = said.new(),
+  shelves = shelves.new(),
+  past = past.new(),
+  underway = background.new(), -- what actions.lua waits for
+  changed = {},      -- { block = { group, at } }: since when it is in its state, 0 when that isn't known
+  animated = false,  -- while a chat works or waits
+  pressed_at = 0,    -- when the mouse was last pressed in a tree
+  popup = popup.new(),
+  last_focused = {}, -- { window = its terminal last in focus, by block }: clicking the tree focuses the tree
   toggled = {},      -- the headings folded, or unfolded, against their default
-  widths = windows.new_state(),
   opened = {},       -- the requests for a tab already met (tabs.lua)
   tick = 0,
   version = 0,       -- goes up when the trees would look different
@@ -22,34 +50,148 @@ local shared = {
   settles_at = 0,    -- until then widths are looked after: they change only when something else does
   read_soon = false,
 }
+shared.main = shared.store.main
+shared.widths = windows.new_state(shared.store.width, shared.store.tab_columns)
 
-local function note_since(terminals)
-  local since = {}
-  for _, terminal in ipairs(terminals) do
-    if rows.group(terminal) == "working" then since[terminal.block] = shared.since[terminal.block] or rex.time.now() end
+function shared.changed_at(terminal)
+  return shared.changed[terminal.block] and shared.changed[terminal.block].at or 0
+end
+
+function shared.terminal_named(block)
+  for _, terminal in ipairs(shared.terminals) do
+    if terminal.block == block then return terminal end
   end
-  shared.since = since
+  return nil
+end
+
+-- The terminals of a chat's session, itself among them: what it runs in other tabs is its own.
+function shared.beside(terminal)
+  local found = {}
+  for _, other in ipairs(shared.terminals) do
+    if other.session == terminal.session then found[#found + 1] = other end
+  end
+  return found
+end
+
+-- One for each tree, and each project panel beside a main chat, by its pane's block: { id, panel = it is one, found_at, width, height, top = the first of the tree's lines in view,
+-- ready = its program runs, lines = those in view, shown = them as text, title = the one its tab wears, drawn_from, pressed, drop_on,
+-- opened = the project unfolded in it, false for none; nil for the one its tab is in }.
+local trees = {}
+
+local function measure(tree, size)
+  if tree.width == size.columns and tree.height == size.rows then return end
+  tree.width, tree.height = size.columns or 0, size.rows or 0
+  tree.shown, tree.drawn_from = {}, nil
+end
+
+local function wake(tree)
+  tree.ready, tree.width, tree.title = true, 0, nil
+  measure(tree, names.ask(tree.id, "size"))
+end
+
+-- { block = true } of the panes that were ready before a read found them.
+local ready_early = {}
+
+local function note_trees(windows)
+  local found = {}
+  local function note(id, is_panel)
+    if id then found[id] = trees[id] or { id = id, panel = is_panel, found_at = rex.time.now(), width = 0, height = 0, top = 1, ready = false, shown = {} } end
+  end
+  for _, window in ipairs(windows) do
+    note(window.sidebar, false)
+    note(window.panel, true)
+  end
+  trees = found
+  for id in pairs(ready_early) do
+    if trees[id] then
+      ready_early[id] = nil
+      wake(trees[id])
+    end
+  end
+end
+
+-- The tab a tree is in.
+local function window_of(id)
+  for _, window in ipairs(shared.windows) do
+    if window.sidebar == id or window.panel == id then return window end
+  end
+  return nil
+end
+
+local STARTS_WITHIN = 5
+
+-- A pane that runs from before this plugin started is asked to report again. After a restart Rex gives a pane a
+-- plain shell: that pane goes, and windows.lua adds a new one.
+local function greet_or_close()
+  for id, tree in pairs(trees) do
+    local window = window_of(id)
+    if window and not tree.ready then
+      local runs = pane.program(tree.id)
+      if runs == names.PANE_PROGRAM then pane.greet(tree.id)
+      elseif rex.time.now() - tree.found_at > STARTS_WITHIN then rex.call("block.close", { session_id = window.session, block_id = tree.id }) end
+    end
+  end
+end
+
+local function note_changes(terminals)
+  local changed = {}
+  shared.animated = false
+  for _, terminal in ipairs(terminals) do
+    local group, before = rows.group(terminal), shared.changed[terminal.block]
+    if group == "working" or group == "blocked" then shared.animated = true end
+    local known = before or group == "working"
+    changed[terminal.block] = before and before.group == group and before or { group = group, at = known and rex.time.now() or 0 }
+  end
+  shared.changed = changed
 end
 
 local function note_focus(found)
   for _, window in ipairs(found.windows) do
-    if window.focused ~= window.sidebar then shared.last_focused[window.id] = window.focused end
+    for _, terminal in ipairs(window.terminals) do
+      if terminal == window.focused then shared.last_focused[window.id] = terminal end
+    end
   end
+end
+
+local function pull_request_state(terminal)
+  local _, pull_request = git.of(shared.git, terminal)
+  return pull_request and pull_request.state or ""
+end
+
+local function remember_chats(terminals)
+  shared.store.ready = ready.follow(shared.looks, shared.store.ready, terminals, pull_request_state)
+  shared.ended = chats.ended(shared.store, chats.follow(shared.store, terminals))
+  store.save(shared.store)
 end
 
 -- A read may wait on a far machine it hears of for the first time; one that failed never ends.
 local GIVE_UP_AFTER = 30
+
+local function looks_different()
+  shared.version = shared.version + 1
+end
 
 local function refresh()
   local now = rex.time.now()
   if shared.reading_since and now - shared.reading_since < GIVE_UP_AFTER then return end
   shared.reading_since = now
   local found = server.read(shared.ears)
-  note_since(found.terminals)
+  work.name_chats(shared, found.terminals)
+  server.name_sessions(found)
+  remember_chats(found.terminals)
+  work.ask(shared, found.terminals)
+  note_changes(found.terminals)
   note_focus(found)
+  popup.follow_focus(shared.popup, found.windows)
   shared.sessions, shared.windows, shared.terminals = found.sessions, found.windows, found.terminals
-  shared.version = shared.version + 1
-  tabs.open_requested(found.terminals, shared.opened)
+  looks_different()
+  -- At once: a key pressed in a session just started finds the tree through its keeper.
+  windows.add_keepers(shared.widths, found.sessions)
+  note_trees(found.windows)
+  greet_or_close()
+  tabs.open_requested(shared, windows.held_share(shared.widths))
+  reports.pass(shared)
+  linear.write_world(shared)
   shared.reading_since = nil
 end
 
@@ -67,206 +209,476 @@ local function changed()
   end)
 end
 
+-- The tab a terminal is in.
+local function window_with(block)
+  if window_of(block) then return window_of(block) end
+  for _, window in ipairs(shared.windows) do
+    for _, terminal in ipairs(window.terminals) do
+      if terminal == block then return window end
+    end
+  end
+  return nil
+end
+
+-- The terminal in focus in a tree's tab, or the last that was while the tree itself has it.
+local function in_focus(focused)
+  local window = window_of(focused)
+  return window and shared.last_focused[window.id] or focused
+end
+
+-- One project is open at a time, as in herdr: the one the tab is in, until another is opened.
+local function open_project(tree, here)
+  if tree and tree.opened ~= nil then return tree.opened end
+  local terminal = shared.terminal_named(here)
+  return terminal and terminal.project
+end
+
+local function rows_for(focused)
+  local here, window = in_focus(focused), window_with(focused)
+  local tree = window and trees[window.sidebar]
+  return rows.build(shared, { here = here, open = open_project(tree, here), toggled = shared.toggled })
+end
+
+-- Whoever goes to a chat finds it unfolded there.
+local function arrives_at(terminal)
+  if rows.group(terminal) ~= "shell" then shared.toggled[rows.state_key(terminal.project, rows.group(terminal))] = nil end
+  local window = window_with(terminal.block)
+  local tree = window and trees[window.sidebar]
+  if tree then tree.opened = nil end
+end
+
+local function go_to(tree, terminal)
+  arrives_at(terminal)
+  actions.go_to(shared, window_of(tree.id), terminal)
+end
+
+local function fold_or_unfold(tree, row)
+  if row.kind == "project" then tree.opened = row.closed and row.project
+  else shared.toggled[row.key] = not shared.toggled[row.key] end
+end
+
+local function go_to_row(tree, row)
+  go_to(tree, row.terminal)
+end
+
+local function resume(tree, row)
+  actions.resume(shared, window_of(tree.id), row.chat)
+end
+
+-- A project's heading is its main chat; without one it only folds.
+local function go_to_project(tree, row)
+  if row.main_ended then actions.resume(shared, window_of(tree.id), row.main_ended)
+  elseif not row.terminal then fold_or_unfold(tree, row)
+  else
+    tree.opened = row.project
+    go_to(tree, row.terminal)
+  end
+end
+
+local function nothing() end
+
+-- Where a menu opens: beside the tree or the panel, by the line clicked. In shares of the tab, for so many items.
+local MENU_WIDTH = 40
+
+local function bounds_at(tree, y)
+  local share = windows.share_of(window_of(tree.id).layout, tree.id) or names.FIRST_SHARE
+  return function(items)
+    local height = math.min((items + 2) / tree.height, 0.9)
+    local width = math.min(MENU_WIDTH * share / tree.width, 0.95 - share)
+    return { tree.panel and 1 - share - width or share, math.min((y - 1) / tree.height, 1 - height), width, height }
+  end
+end
+
+-- What a click on a line of the foot does.
+local ON_FOOT = {
+  nothing = nothing,
+  fold = function(_, key) shared.toggled[key] = not shared.toggled[key] end,
+  open = function(tree, url) actions.open_url(window_of(tree.id), url) end,
+  review = function(tree, place)
+    arrives_at(place.chat)
+    actions.open_review(shared, window_of(tree.id), place.chat, place.folder)
+  end,
+  open_server = function(tree, server) actions.open_server(shared, window_of(tree.id), server.terminal, server.port) end,
+  reviews = function(tree, _, y)
+    local pull_requests = foot.to_look_at(shared.shelves.told)
+    actions.pick_pull_request(shared, window_of(tree.id), pull_requests, bounds_at(tree, y)(#pull_requests))
+  end,
+  accounts = function() shelves.show_accounts(shared.shelves, not shared.shelves.all_accounts) end,
+  sign_in = function() shelves.sign_in(shared.shelves) end,
+}
+
+local ON_ROW = {
+  top = nothing, projects = nothing,
+  project = go_to_project, no_project = fold_or_unfold, state = fold_or_unfold, inbox = fold_or_unfold,
+  chat = go_to_row, shell = go_to_row, card = go_to_row, ended = resume,
+  foot = function(tree, row, y) ON_FOOT[row.does](tree, row.about, y) end,
+}
+
+local function open_menu(tree, line, y)
+  local window = window_of(tree.id)
+  local items, lines = menu.items(shared, window, line.row), {}
+  if #items == 0 then return end
+  for i, item in ipairs(items) do lines[i] = i .. "\t" .. item[1] end
+  popup.ask(shared.popup, window, { "menu", table.concat(lines, "\n"), bounds = bounds_at(tree, y)(#items) }, function(answer)
+    items[tonumber(answer)][2]()
+    looks_different()
+  end)
+end
+
+-- The chat beside the tree has the keys; the tree gets the focus only by a click.
+local function give_focus_back(tree)
+  local window = window_of(tree.id)
+  local terminal = window and (shared.last_focused[window.id] or window.terminals[1])
+  if terminal and not shared.popup.open then rex.session.focus_block{ session_id = window.session, block_id = terminal } end
+end
+
+local function app_does(action)
+  return function(tree)
+    give_focus_back(tree)
+    actions.ask_app(window_of(tree.id), action)
+  end
+end
+
+local function narrow_or_widen()
+  windows.narrow_or_widen(shared.widths, shared.windows)
+  changed()
+end
+
+local function show_or_hide_panel()
+  shared.store.panel_hidden = not shared.store.panel_hidden
+  changed()
+end
+
+local function search_in(window)
+  actions.search(shared, window, function(terminal)
+    arrives_at(terminal)
+    actions.go_to(shared, window, terminal)
+  end)
+end
+
+local ON_BUTTON = {
+  search = function(tree) search_in(window_of(tree.id)) end, commands = app_does("client.palette.toggle"),
+  add_machine = app_does("client.host.add"), settings = app_does("client.settings"),
+  narrow_or_widen = narrow_or_widen,
+  hide_panel = show_or_hide_panel,
+  open_proxy = function(tree) actions.open_url(window_of(tree.id), shelves.PROXY_PAGE) end,
+  new_loose_chat = function(tree) actions.new_chat(shared, window_of(tree.id), rows.NO_PROJECT) end,
+  new_project = function(tree) actions.new_project(shared, window_of(tree.id)) end,
+  new_chat = function(tree, line) actions.new_chat(shared, window_of(tree.id), line.row.project) end,
+  fold = function(tree, line) fold_or_unfold(tree, line.row) end,
+  menu = open_menu,
+  reviewed = function(_, line) ready.dismiss(shared.store.ready, line.row.terminal.block) changed() end,
+  open_pull_request = function(tree, line) actions.open_pull_request(shared, window_of(tree.id), line.row.terminal) end,
+  review = function(tree, line)
+    arrives_at(line.row.terminal)
+    actions.open_review(shared, window_of(tree.id), line.row.terminal)
+  end,
+  open_ports = function(tree, line, y) actions.open_ports(shared, window_of(tree.id), line.row.terminal, bounds_at(tree, y)) end,
+}
+
+local function click(tree, line, x, y)
+  local on_button = ON_BUTTON[draw.button_at(line, x, tree.width)]
+  if on_button then on_button(tree, line, y) else ON_ROW[line.row.kind](tree, line.row, y) end
+  looks_different()
+end
+
+local function line_at(tree, y)
+  local line = tree.lines and tree.lines[y]
+  return line and line.row and line
+end
+
+local MOVE = {
+  chat = function(row, project) actions.move(shared, row.terminal, project) end,
+  shell = function(row, project) actions.move(shared, row.terminal, project) end,
+  ended = function(row, project) row.chat.project = project end,
+}
+
+-- The project a dragged chat would go to if let go here.
+local function drop_target(tree, y)
+  local line, dragged = line_at(tree, y), tree.pressed and tree.pressed.line.row
+  return line and dragged and MOVE[dragged.kind] and line.row.project ~= dragged.project and line.row.project or nil
+end
+
+local function press(tree, y)
+  shared.pressed_at = rex.time.now()
+  local line = line_at(tree, y)
+  tree.pressed = line and { line = line }
+end
+
+local function drag(tree, y)
+  tree.drop_on = drop_target(tree, y)
+end
+
+-- A hand moves a little as it clicks, and a row has two lines.
+local function is_same(row, line)
+  local other = line and line.row
+  local on, other_on = row.terminal or row.chat or {}, other and (other.terminal or other.chat) or {}
+  return other and other.kind == row.kind and other.key == row.key and other.project == row.project and other.does == row.does and other_on.block == on.block
+end
+
+local function release(tree, x, y)
+  local pressed, target = tree.pressed, drop_target(tree, y)
+  tree.pressed, tree.drop_on = nil, nil
+  if not pressed then return end
+  if target then
+    MOVE[pressed.line.row.kind](pressed.line.row, target)
+    changed()
+  elseif is_same(pressed.line.row, line_at(tree, y)) then click(tree, pressed.line, x, y) end
+end
+
+local function scroll(tree, by)
+  tree.top = math.max(1, tree.top + by)
+end
+
+-- The app may give the focus of a click that led to another session to the tree there, which is under the pointer by then.
+local SAME_PRESS_WITHIN = 0.3
+
+local function click_that_gave_focus(tree, x, y, pressed_at)
+  local line = x < tree.width and line_at(tree, y)
+  if not line or math.abs(pressed_at - shared.pressed_at) < SAME_PRESS_WITHIN then return give_focus_back(tree) end
+  shared.pressed_at = pressed_at
+  click(tree, line, x, y)
+end
+
+local WHEEL_LINES = 3
+
+local ON_REPORT = {
+  ready = wake,
+  click = click_that_gave_focus,
+  left = give_focus_back,
+  press = function(tree, _, y) press(tree, y) end,
+  drag = function(tree, _, y) drag(tree, y) end,
+  release = release,
+  menu = function(tree, _, y)
+    local line = line_at(tree, y)
+    if line then open_menu(tree, line, y) end
+  end,
+  up = function(tree) scroll(tree, -WHEEL_LINES) end,
+  down = function(tree) scroll(tree, WHEEL_LINES) end,
+}
+
+-- The tree scrolls between the row above it and what is below: the inbox and the foot. The inbox
+-- folds when they would leave the tree no room.
+local LEAST_ROOM = 8
+
+-- Lines that stay above, those that scroll in the room left, and lines that stay below.
+local function stacked(tree, above, lines, below)
+  local room = tree.height - #above - #below
+  tree.top = math.max(1, math.min(tree.top, #lines - room + 1))
+  for i = 0, room - 1 do above[#above + 1] = lines[tree.top + i] or { spans = {} } end
+  for _, line in ipairs(below) do above[#above + 1] = line end
+  return above
+end
+
+-- Its work stays in view below the chats, unless that would leave them no room.
+local function panel_lines(tree, context)
+  local main = shared.terminal_named(in_focus(tree.id))
+  if not main then return {} end
+  local above, lines, below = panel.lines(shared, main.project, tree.width, context)
+  if tree.height - #above - #below >= LEAST_ROOM then return stacked(tree, above, lines, below) end
+  return stacked(tree, above, table.move(below, 1, #below, #lines + 1, lines), {})
+end
+
+local function tree_lines(tree, context)
+  local here = in_focus(tree.id)
+  local function under(inbox_closed)
+    local below = draw.inbox(rows.inbox(shared, shared.store.pins), inbox_closed, here, tree.width, context)
+    for _, line in ipairs(foot.lines{ state = shared.shelves, claimed = work.claimed(shared), toggled = shared.toggled, width = tree.width, now = context.now }) do
+      below[#below + 1] = line
+    end
+    return below
+  end
+  local above, lines, below = draw.top(tree.width), draw.lines(rows_for(tree.id), tree.width, context), under(shared.toggled.inbox == true)
+  if tree.height - #above - #below < LEAST_ROOM then below = under(true) end
+  return stacked(tree, above, lines, below)
+end
+
+-- What it was drawn from: a tree nobody touches, with nothing at work, is drawn again only for the minute it shows.
+local function redraw_if_changed(tree)
+  local now = rex.time.now()
+  local moment = shared.animated and shared.tick or "minute " .. math.floor(now / 60)
+  local drawn_from = shared.version .. ":" .. moment .. ":" .. (tree.drop_on or "") .. ":" .. tree.top
+  if not tree.ready or tree.width == 0 or drawn_from == tree.drawn_from then return end
+  tree.lines = (tree.panel and panel_lines or tree_lines)(tree, {
+    tick = shared.tick, now = now, changed_at = shared.changed_at, pins = shared.store.pins, machines = shared.machines,
+    beside = shared.beside, group = rows.group, git_of = function(terminal) return git.of(shared.git, terminal) end,
+  })
+  tree.drawn_from = drawn_from
+  local screen = draw.screen(tree.lines, tree.width, tree.height, tree.drop_on)
+  pane.show(tree.id, tree.shown, screen)
+  tree.shown = screen
+end
+
+local function follow_title(tree)
+  local terminal = shared.terminal_named(in_focus(tree.id))
+  local title = terminal and terminal.title
+  if not tree.ready or not title or title == "" or title == tree.title then return end
+  tree.title = title
+  pane.set_title(tree.id, title)
+end
+
+local function redraw_all()
+  for _, tree in pairs(trees) do
+    follow_title(tree)
+    redraw_if_changed(tree)
+  end
+end
+
+-- Only a project's main chat has the panel, as in herdr.
+local function wants_panel(window)
+  if shared.store.panel_hidden then return false end
+  for _, block in ipairs(window.terminals) do
+    local terminal = shared.terminal_named(block)
+    if terminal and shared.main[terminal.project] == block then return true end
+  end
+  return false
+end
+
+-- What init.lua's keys ask, by the terminal in focus.
+local Keeper = rex.block_type{ name = names.KEEPER, title = "Tree" }
+
+-- The app of the key goes there itself, so only what is known of it changes here.
+local function gone_to(args, terminal)
+  if not terminal then return {} end
+  ready.go(shared.looks, shared.store.ready, in_focus(args.focused), terminal.block)
+  arrives_at(terminal)
+  changed()
+  return { terminal = terminal }
+end
+
+local function first_of(project)
+  if shared.main[project] and shared.terminal_named(shared.main[project]) then return shared.terminal_named(shared.main[project]) end
+  for _, terminal in ipairs(shared.terminals) do
+    if terminal.project == project then return terminal end
+  end
+  return nil
+end
+
+-- Round the end, past those without a terminal.
+local function step_project(terminal, by)
+  local projects, at = rows.projects(shared), by > 0 and 0 or 1
+  for i, name in ipairs(projects) do
+    if terminal and name == terminal.project then at = i end
+  end
+  for offset = 1, #projects do
+    local found = first_of(projects[(at + by * offset - 1) % #projects + 1])
+    if found then return found end
+  end
+  return nil
+end
+
+local GO = {
+  step = function(args) return rows.step(rows_for(args.focused), args.by) end,
+  step_inbox = function(args) return rows.step_inbox(rows.inbox(shared, shared.store.pins), in_focus(args.focused), args.by) end,
+  next_waiting = function(args) return rows.next_waiting(rows.build(shared, { here = in_focus(args.focused), toggled = {}, nothing_folded = true })) end,
+  latest_waiting = function() return rows.latest_waiting(shared) end,
+  project = function(args) return first_of(rows.projects(shared)[args.by]) end,
+  step_project = function(args) return step_project(shared.terminal_named(in_focus(args.focused)), args.by) end,
+}
+
+-- What is asked of the terminal in focus, in its tab.
+local ON_FOCUSED = {
+  search = search_in,
+  past_sessions = function(window, terminal)
+    past.open(shared, window, terminal, function(running) go_to(trees[window.sidebar], running) end)
+  end,
+  new_chat = function(window, terminal) actions.new_chat(shared, window, terminal.project) end,
+  new_shell = function(window, terminal) actions.new_shell(shared, window, terminal.project) end,
+  show_or_hide_panel = show_or_hide_panel,
+  new_project = function(window) actions.new_project(shared, window) end,
+  rename_project = function(window, terminal) actions.ask_new_name(shared, window, terminal.project) end,
+  pin = function(_, terminal) actions.pin_or_unpin(shared, terminal.block) end,
+  review = function(window, terminal) actions.open_or_close_review(shared, window, terminal) end,
+  answer_notes = function(_, terminal) actions.answer_notes(shared, terminal) end,
+  pull_request = function(window, terminal) actions.open_pull_request(shared, window, terminal) end,
+  pick_worktree = function(window, terminal) actions.pick_worktree(shared, window, terminal) end,
+  remove_worktree = function(window, terminal) actions.remove_worktree(shared, window, terminal) end,
+  issue = function(window, terminal) actions.open_issue(shared, window, terminal) end,
+  issues = function(window, terminal) linear.open(shared, window, terminal) end,
+  issue_beside = function(_, terminal) linear.open_beside(terminal) end,
+  menu = function(window, terminal) open_menu(trees[window.sidebar], { row = { kind = "chat", terminal = terminal } }, 1) end,
+}
+
+Keeper.methods = {
+  go = {
+    description = "Where a key goes: step, step_inbox, next_waiting, latest_waiting, project or step_project",
+    args = { to = "string", by = "integer?", focused = "string?" },
+    run = function(_, args) return gone_to(args, GO[args.to](args)) end,
+  },
+  ask = {
+    description = "Does something with the terminal in focus",
+    args = { what = "string", focused = "string?" },
+    run = function(_, args)
+      -- A key may follow at once on the pane that just opened.
+      if not window_with(args.focused) then refresh() end
+      local block = in_focus(args.focused)
+      local window, terminal = window_with(block), shared.terminal_named(block)
+      if window and terminal then ON_FOCUSED[args.what](window, terminal) end
+      looks_different()
+    end,
+  },
+  here = {
+    description = "The terminal in focus: where it is, how its chat is brought back, and the tree's share of a new tab",
+    args = { focused = "string?" },
+    run = function(_, args)
+      local terminal = shared.terminal_named(in_focus(args.focused)) or {}
+      return { host = terminal.host, cwd = terminal.folder, block = terminal.block, window = terminal.window, resume = work.command_of(shared, terminal), state = terminal.state, title = terminal.title,
+        tree_share = windows.held_share(shared.widths) }
+    end,
+  },
+  toggle = {
+    description = "Narrows every tree to a strip, or widens it again",
+    args = { focused = "string?" },
+    run = narrow_or_widen,
+  },
+}
+
 heard.listen(shared.ears, changed)
+reports.listen(shared.store)
 panes.follow_neovim()
+clicked.listen(shared)
+pane.listen(function(block, what, x, y, pressed_at)
+  local tree = trees[block]
+  if what == "ready" and not tree then ready_early[block] = true end
+  if not tree or not ON_REPORT[what] then return end
+  ON_REPORT[what](tree, x, y, pressed_at)
+  redraw_if_changed(tree)
+end)
+popup.listen(shared.popup, function(window)
+  rex.session.focus_block{ session_id = window.session, block_id = shared.last_focused[window.id] }
+end)
+rex.on("terminal.size_changed", function(_, event)
+  local tree = trees[event.block_id]
+  if not tree then return end
+  measure(tree, event)
+  changed()
+end)
 for _, event in ipairs({ "session_view_changed", "session_created", "session_destroyed", "session_label_changed" }) do
   rex.on(event, changed)
 end
 rex.after(0, function()
   rex.session.attach_all{ event_scope = "session" }
   shared.machines = server.machines()
+  past.ask_machines(shared)
   refresh()
+  popup.close_leftovers(shared.windows)
+  -- After a restart nothing may change for a while, and widths are seen to only once something does.
+  changed()
 end)
 -- For what no event tells, such as a machine that goes away.
 rex.every(3, refresh)
+rex.every(1, greet_or_close)
 rex.every(1, function()
-  if rex.time.now() < shared.settles_at then windows.keep(shared.widths, shared) end
+  shelves.ask(shared.shelves, server.with_ssh(shared.machines))
+  background.take_answers(shared.underway)
+  local told = shelves.take_answers(shared.shelves)
+  if work.take_answers(shared) or told then looks_different() end
+end)
+rex.every(0.25, redraw_all)
+rex.every(1, function()
+  if rex.time.now() < shared.settles_at then
+    windows.keep(shared.widths, shared, wants_panel)
+    shared.store.width, shared.store.tab_columns = shared.widths.width, shared.widths.tab_columns
+  end
 end)
 rex.every(0.5, function() shared.tick = shared.tick + 1 end)
-
-local function window_of(sidebar)
-  for _, window in ipairs(shared.windows) do
-    if window.sidebar == sidebar then return window end
-  end
-  return nil
-end
-
--- The terminal in focus in this tree's tab, or the last that was while the tree itself has it.
-local function in_focus(self, focused)
-  if focused and focused ~= self.id then return focused end
-  local window = window_of(self.id)
-  return window and shared.last_focused[window.id]
-end
-
-local function rows_for(self, focused)
-  return rows.build(shared.sessions, shared.terminals, in_focus(self, focused), shared.toggled)
-end
-
-local function terminal_named(block)
-  for _, terminal in ipairs(shared.terminals) do
-    if terminal.block == block then return terminal end
-  end
-  return nil
-end
-
-local function focus(terminal)
-  local _, problem = rex.session.focus_block{ session_id = terminal.session, block_id = terminal.block }
-  if problem then rex.log("warn", "tree: could not focus " .. terminal.title .. ": " .. problem) end
-end
-
--- A click doesn't say which app it came from, but the app that shows a tree owns it.
-local function show_session(tree, terminal)
-  local viewer = (rex.block(tree):size{} or {}).owner
-  if not viewer then return end
-  local _, problem = rex.call("client.perform", {
-    client_id = viewer, action = "session.select", args = { session_id = terminal.session, window_id = terminal.window },
-  })
-  if problem then rex.log("warn", "tree: could not show " .. terminal.project .. ": " .. problem) end
-end
-
--- A tree may only touch its own session; the plugin, whose timer this is, may touch every one.
-local function go_to(self, terminal)
-  local own = window_of(self.id)
-  rex.after(0, function()
-    focus(terminal)
-    if own and own.session ~= terminal.session then show_session(self.id, terminal) end
-  end)
-end
-
-local function click(self, row)
-  if row.terminal then go_to(self, row.terminal) return end
-  shared.toggled[row.key] = not shared.toggled[row.key]
-  shared.version = shared.version + 1
-end
-
--- A chat's project is its session's name, so it moves with all its tabs, its programs running on.
-local function move_to(terminal, project)
-  rex.after(0, function()
-    local _, problem = rex.session.set_label{ session_id = terminal.session, label = project }
-    if problem then rex.log("warn", "tree: could not move " .. terminal.title .. ": " .. problem) end
-  end)
-end
-
-local function row_at(self, y)
-  local line = self.lines and self.lines[self.top + y - 1]
-  return line and line.row
-end
-
--- The project a dragged chat would go to if let go here.
-local function drop_target(self, y)
-  local row, dragged = row_at(self, y), self.pressed and self.pressed.row.terminal
-  return row and dragged and row.project ~= dragged.project and row.project or nil
-end
-
-local function press(self, y)
-  local row = row_at(self, y)
-  self.pressed = row and { row = row, y = y }
-end
-
-local function drag(self, y)
-  if not self.pressed then press(self, y) end
-  self.drop_on = drop_target(self, y)
-end
-
--- Rex keeps the press that gives an unfocused pane focus to itself, so a release may come without one.
-local function release(self, y)
-  if not self.pressed then press(self, y) end
-  local pressed, target = self.pressed, drop_target(self, y)
-  self.pressed, self.drop_on = nil, nil
-  if not pressed then return end
-  if target then move_to(pressed.row.terminal, target)
-  elseif y == pressed.y then click(self, pressed.row) end
-end
-
-local function scroll(self, by)
-  self.top = math.max(1, math.min(self.top + by, #(self.lines or {})))
-end
-
--- Every folder in use, each once, then every machine's home.
-local function places()
-  local found, seen = {}, {}
-  for _, terminal in ipairs(shared.terminals) do
-    local key = terminal.machine .. ":" .. terminal.folder
-    if terminal.folder ~= "" and not seen[key] then
-      seen[key] = true
-      found[#found + 1] = { name = draw.place(terminal.folder), machine = terminal.machine, host = terminal.host, folder = terminal.folder }
-    end
-  end
-  for _, machine in ipairs(shared.machines) do
-    found[#found + 1] = { name = "home", machine = machine.label, host = machine.host, folder = "" }
-  end
-  return found
-end
-
-local Sidebar = rex.block_type{ name = names.SIDEBAR, title = "Tree" }
-
-function Sidebar:create()
-  self.top = 1
-  self:every(0.25, function() self:redraw_if_changed() end)
-end
-
--- What it was drawn from: a tree nobody touches, with nothing at work, is not drawn again.
-function Sidebar:redraw_if_changed()
-  local spinning = next(shared.since) and shared.tick or 0
-  local drawn_from = shared.version .. ":" .. spinning .. ":" .. (self.drop_on or "") .. ":" .. self.top
-  if drawn_from == self.drawn_from then return end
-  self.drawn_from = drawn_from
-  self:redraw()
-end
-
-function Sidebar:draw(frame)
-  self.lines = draw.lines(rows_for(self), frame.width, { tick = shared.tick, now = rex.time.now(), since = shared.since, machines = shared.machines })
-  self.top = math.max(1, math.min(self.top, #self.lines - frame.height + 1))
-  draw.paint(frame, self.lines, self.top, self.drop_on)
-end
-
-Sidebar.on.resize = function(self)
-  changed()
-  self.drawn_from = nil
-  self:redraw_if_changed()
-end
-
-Sidebar.on.mouse = function(self, event)
-  if event.kind == "wheel" then scroll(self, event.dy * 3)
-  elseif event.kind == "press" and event.button == "left" then press(self, event.y)
-  elseif event.kind == "move" then drag(self, event.y)
-  elseif event.kind == "release" then release(self, event.y) end
-  self:redraw_if_changed()
-end
-
-Sidebar.methods = {
-  step = {
-    description = "The terminal `by` rows from the one in focus",
-    args = { by = "integer", focused = "string?" },
-    run = function(self, args) return { terminal = rows.step(rows_for(self, args.focused), args.by) } end,
-  },
-  next_waiting = {
-    description = "The next chat that waits for you",
-    args = { focused = "string?", by = "integer?" },
-    run = function(self, args)
-      local nothing_folded = {}
-      return { terminal = rows.next_waiting(rows.build(shared.sessions, shared.terminals, in_focus(self, args.focused), nothing_folded)) }
-    end,
-  },
-  here = {
-    description = "Where the terminal in focus is, for a new one beside it",
-    args = { focused = "string?", by = "integer?" },
-    run = function(self, args)
-      local terminal = terminal_named(in_focus(self, args.focused)) or {}
-      return { host = terminal.host, cwd = terminal.folder }
-    end,
-  },
-  places = {
-    description = "Every folder and machine a new terminal can start in",
-    args = { focused = "string?", by = "integer?" },
-    run = function() return { places = places() } end,
-  },
-  toggle = {
-    description = "Narrows every tree to a strip, or widens it again",
-    args = { focused = "string?", by = "integer?" },
-    run = function()
-      shared.widths.narrow = not shared.widths.narrow
-      changed()
-    end,
-  },
-}

@@ -1,131 +1,290 @@
 -- The rows as lines of text, in herdr's look: Catppuccin Mocha, a chat's place under its title.
+local look = require("tree.look")
+
 local M = {}
 
-local COLORS = {
-  background = "#181825", selected = "#313244", text = "#cdd6f4", muted = "#a6adc8", dim = "#6c7086",
-  blocked = "#fab387", working = "#89b4fa", done = "#a6e3a1", idle = "#6c7086", shell = "#6c7086",
+local COLORS, ICONS = look.COLORS, look.ICONS
+local GUIDE, EDGE, EDGE_WIDTH, ICON_WIDTH, GAP = look.GUIDE, look.EDGE, look.EDGE_WIDTH, look.ICON_WIDTH, look.GAP
+-- The room of a chat's state, which is a picture (cards.pl).
+local UNDER_MARK = (" "):rep(ICON_WIDTH)
+-- What the top row's icons do, as herdr's, and what the row says while the mouse is on one.
+local TOP_ICONS = {
+  { "search", ICONS.search, "Go to a chat" }, { "commands", ICONS.commands, "Commands" }, { "add_machine", ICONS.server, "Add a machine" },
+  { "settings", ICONS.settings, "Settings" }, { "new_loose_chat", ICONS.edit, "New chat" }, { "narrow_or_widen", ICONS.sidebar, "Narrow" },
 }
-local MACHINE_WHEEL = { "#5b8def", "#e3814f", "#3fae6a", "#d9649a", "#22a99a", "#8b7cf6" }
-local SPINNER = { "⣤⣀", "⣀⣤", "⣀⣀", "⣀⣤" }
-local MARKS = { blocked = "⣀⠦", done = "✓ ", idle = "⣀⣀", shell = "› " }
 
-local function style(color, background, bold)
-  return rex.tui.style{ fg = color, bg = background, bold = bold }
+local function chevron(row)
+  return { color = COLORS.dim, text = row.closed and ICONS.closed or ICONS.open, button = "fold" }
 end
 
-local function mark(group, tick)
-  if group == "working" then return SPINNER[tick % #SPINNER + 1] end
-  return MARKS[group]
+local function indent(row)
+  return row.nested and GUIDE or EDGE
 end
 
-local function age(seconds)
-  if seconds < 60 then return "<1m" end
-  if seconds < 3600 then return math.floor(seconds / 60) .. "m" end
-  return math.floor(seconds / 3600) .. "h"
+local function indented(row, ...)
+  return { { COLORS.border, indent(row) }, ... }
 end
 
--- "pickitoo · eng-7284": a worktree's repository, then its own folder; else the folder alone.
-function M.place(folder)
-  local repository, worktree = folder:match("([^/]+)/%.claude/worktrees/([^/]+)")
-  if repository then return repository .. " · " .. worktree end
-  return folder:match("([^/]+)/*$") or folder
+local function plus(button)
+  return { color = COLORS.dim, text = ICONS.plus, button = button }
 end
 
-local function where(terminal)
-  return " · " .. (terminal.reachable and M.place(terminal.folder) or "unreachable")
+local function projects_lines(row, width)
+  return { { spans = {} }, look.rule("Projects", { plus("new_project") }, row, width) }
 end
 
-local function machine_color(machine, machines)
-  for i, known in ipairs(machines) do
-    if known.label == machine then return MACHINE_WHEEL[(i - 1) % #MACHINE_WHEEL + 1] end
-  end
-  return COLORS.dim
+local function no_project_lines(row, width)
+  return { { spans = {} }, look.rule(row.name, { plus("new_chat"), chevron(row) }, row, width) }
 end
 
-local function project_lines(row, width)
-  local right = row.waiting and { color = COLORS[row.waiting.group], text = "● " .. row.waiting.count }
-  return {
-    { spans = {} },
-    { row = row, right = right, spans = { { COLORS.dim, row.closed and " ▸ " or " ▾ " }, { COLORS.text, rex.text.truncate(row.name, width - 10), true } } },
-  }
+local function hidden_mark(hidden)
+  local sign = hidden.group == "done" and ICONS.check or "●"
+  return { color = COLORS[hidden.group], text = sign .. " " .. hidden.count }
 end
 
-local function state_lines(row)
-  return { { row = row, right = { color = COLORS.dim, text = row.count .. (row.closed and " ▸" or " ▾") }, spans = { { COLORS.muted, "   " .. row.name } } } }
-end
-
-local function chat_title(terminal)
-  if terminal.title ~= "" then return terminal.title end
-  return terminal.message or terminal.program or "terminal"
-end
-
-local function chat_lines(row, width, context)
-  local terminal = row.terminal
-  local since = row.group == "working" and context.since[terminal.block]
-  local right = since and { color = COLORS.working, text = age(context.now - since) }
-  local receded = row.group == "idle" and not row.here
-  local lines = {
-    { row = row, right = right, spans = {
-      { COLORS[row.group], "   " .. mark(row.group, context.tick) .. " " },
-      { receded and COLORS.muted or COLORS.text, rex.text.truncate(chat_title(terminal), width - 6 - (right and 5 or 1)) },
-    } },
-    { row = row, spans = {
-      { machine_color(terminal.machine, context.machines), "      " .. terminal.machine },
-      { COLORS.dim, rex.text.truncate(where(terminal), width - 7 - rex.text.width(terminal.machine)) },
-    } },
-  }
-  if terminal.reason then
-    table.insert(lines, 2, { row = row, spans = { { COLORS.blocked, "      " .. rex.text.truncate(terminal.reason, width - 7) } } })
-  end
-  return lines
-end
-
-local function shell_lines(row, width, context)
-  local terminal = row.terminal
-  return { { row = row, spans = {
-    { COLORS.shell, "   " .. MARKS.shell .. " " },
-    { machine_color(terminal.machine, context.machines), terminal.machine },
-    { COLORS.muted, rex.text.truncate(where(terminal), width - 7 - rex.text.width(terminal.machine)) },
+-- A project with a main chat wears its state; one without, that of what is in it.
+local function project_lines(row, width, context)
+  local right = { plus("new_chat"), chevron(row) }
+  local ports = row.terminal and look.globe(context.beside(row.terminal))
+  if ports then table.insert(right, 1, ports) end
+  if row.hidden then table.insert(right, 1, hidden_mark(row.hidden)) end
+  local group = row.main_ended and "ended" or row.group
+  return { { spans = {} }, { row = row, right = right, picture = look.picture(group, context.tick), spans = {
+    { COLORS.border, EDGE }, { COLORS.dim, UNDER_MARK },
+    { row.main_ended and COLORS.muted or COLORS.text, look.fit(row.name, width - EDGE_WIDTH - ICON_WIDTH - look.width_of(right) - 1), true },
   } } }
 end
 
--- Narrowed, the tree is a strip of the chats' states.
-local function narrow_lines(row, _, context)
-  if not row.terminal or row.kind == "shell" then return {} end
-  return { { row = row, spans = { { COLORS[row.group], " " .. mark(row.group, context.tick) } } } }
+local function state_lines(row)
+  local right = { { color = COLORS.dim, text = tostring(row.count) }, chevron(row) }
+  return { { spans = indented(row) }, { row = row, right = right, spans = indented(row, { COLORS.muted, row.name }) } }
 end
 
-local LINES = { project = project_lines, state = state_lines, chat = chat_lines, shell = shell_lines }
-local NARROWER_THAN = 16
+local function chat_marks(terminal, context)
+  local checkout, pull_request = context.git_of(terminal)
+  local marks = {}
+  -- The icon is drawn wider than its cell.
+  if pull_request then
+    marks[#marks + 1] = { color = look.pull_request_color(pull_request), text = (pull_request.state == "merged" and ICONS.merged or ICONS.pull_request) .. " ", button = "open_pull_request" }
+  end
+  if checkout and checkout.changed ~= "" then marks[#marks + 1] = { color = COLORS.changes, text = "●", button = "review" } end
+  marks[#marks + 1] = look.globe(context.beside(terminal))
+  return marks
+end
 
--- context: { tick, now, since = { block = when it began working }, machines }.
+-- Claude keeps a conversation cached for an hour after its turn; a reply later than that writes it all again.
+local CACHED_FOR, WARNS_WITHIN = 60 * 60, 10 * 60
+
+local function cache_mark(group, changed_at, now)
+  local left = changed_at + CACHED_FOR - now
+  if group == "working" or changed_at == 0 or left <= 0 or left > WARNS_WITHIN then return nil end
+  return { color = COLORS.changes, text = "cache " .. math.ceil(left / 60) .. "m" }
+end
+
+-- Beside a chat's title: how long it has worked or keeps its cache, its pin, and for the one you are on its menu.
+local function title_marks(row, context)
+  local terminal, changed_at, marks = row.terminal, context.changed_at(row.terminal), {}
+  if context.pins[terminal.block] then marks[#marks + 1] = { color = COLORS.pinned, text = ICONS.pin .. " " } end
+  if row.group == "working" then marks[#marks + 1] = { color = COLORS.working, text = look.age(context.now - changed_at) } end
+  marks[#marks + 1] = cache_mark(row.group, changed_at, context.now)
+  if row.here then marks[#marks + 1] = { color = COLORS.muted, text = "⋯", button = "menu" } end
+  return marks
+end
+
+local function chat_lines(row, width, context)
+  local terminal, start = row.terminal, rex.text.width(indent(row)) + ICON_WIDTH
+  local above, below = title_marks(row, context), chat_marks(terminal, context)
+  local receded = row.group == "idle" and not row.here
+  local icon = row.group == "done" and "reviewed" or nil
+  local lines = {
+    { spans = indented(row) },
+    { row = row, right = above, icon = icon, picture = look.picture(row.group, context.tick), spans = indented(row,
+      { COLORS.dim, UNDER_MARK },
+      { receded and COLORS.receded or COLORS.text, look.fit(look.chat_title(terminal, context), width - start - look.width_of(above) - 1) }) },
+  }
+  if terminal.reason then
+    lines[3] = { row = row, spans = indented(row, { COLORS.blocked, UNDER_MARK .. look.fit(terminal.reason, width - start - EDGE_WIDTH) }) }
+  end
+  local place = indented(row, { COLORS.dim, UNDER_MARK })
+  for _, span in ipairs(look.where(terminal, width - start - look.width_of(below) - 1, context)) do place[#place + 1] = span end
+  lines[#lines + 1] = { row = row, right = below, icon = icon, spans = place }
+  return lines
+end
+
+local function ended_lines(row, width, context)
+  local chat, room = row.chat, width - rex.text.width(indent(row)) - ICON_WIDTH - EDGE_WIDTH
+  local machine = { look.machine_color(chat.machine, context.machines), UNDER_MARK .. chat.machine }
+  return {
+    { spans = indented(row) },
+    { row = row, picture = look.picture("ended", context.tick), spans = indented(row, { COLORS.dim, UNDER_MARK .. look.fit(chat.title, room) }) },
+    { row = row, spans = indented(row, machine, { COLORS.dim, look.fit(" · " .. look.place(chat.folder), room - rex.text.width(chat.machine)) }) },
+  }
+end
+
+local function shell_lines(row, width, context)
+  local marks = { look.globe({ row.terminal }) }
+  local spans = indented(row, { COLORS.shell, look.mark("shell") .. " " })
+  for _, span in ipairs(look.where(row.terminal, width - rex.text.width(indent(row)) - ICON_WIDTH - look.width_of(marks) - 1, context)) do spans[#spans + 1] = span end
+  return { { spans = indented(row) }, { row = row, right = marks, spans = spans } }
+end
+
+-- Narrowed, the tree is a strip: each project and chat as its mark and the start of its name.
+local function narrow_line(row, name, width, context)
+  local group = row.main_ended and "ended" or row.group
+  return { row = row, picture = look.picture(group, context.tick), spans = {
+    { COLORS.border, EDGE }, { COLORS.dim, UNDER_MARK },
+    { row.here and COLORS.text or COLORS.muted, look.fit(name, look.room(width) - ICON_WIDTH), row.kind == "project" },
+  } }
+end
+
+local NARROW_LINES = {
+  project = function(row, width, context) return { { spans = {} }, narrow_line(row, row.name, width, context) } end,
+  no_project = function(_, width) return { { spans = {} }, look.border(width) } end,
+  chat = function(row, width, context) return { narrow_line(row, look.chat_title(row.terminal, context), width, context) } end,
+}
+
+local function no_lines() return {} end
+
+local LINES = {
+  projects = projects_lines, project = project_lines, no_project = no_project_lines, state = state_lines,
+  chat = chat_lines, shell = shell_lines, ended = ended_lines,
+}
+-- context: { tick, now, changed_at(terminal), pins, machines, beside(terminal) = those of its session,
+-- git_of(terminal) = its checkout, its pull request }.
 function M.lines(rows, width, context)
   local lines = {}
   for _, row in ipairs(rows) do
-    local draw = width < NARROWER_THAN and narrow_lines or LINES[row.kind]
+    local draw = LINES[row.kind]
+    if width < look.NARROWER_THAN then draw = NARROW_LINES[row.kind] or no_lines end
     for _, line in ipairs(draw(row, width, context)) do lines[#lines + 1] = line end
   end
   return lines
 end
 
-local function background_of(row, drop_on)
-  if not row then return COLORS.background end
-  local lit = row.here
-  if drop_on then lit = row.kind == "project" and row.project == drop_on end
-  return lit and COLORS.selected or COLORS.background
+-- The row above the tree, which stays when it scrolls.
+function M.top(width)
+  local icons = {}
+  for _, icon in ipairs(TOP_ICONS) do
+    if width >= look.NARROWER_THAN then icons[#icons + 1] = { color = COLORS.muted, text = icon[2], button = icon[1], hint = icon[3] } end
+  end
+  if #icons == 0 then icons[1] = { color = COLORS.muted, text = ICONS.sidebar, button = "narrow_or_widen", hint = "Widen" } end
+  return { { row = { kind = "top" }, right = icons, spans = { { COLORS.border, "" } } } }
 end
 
--- drop_on: the project a dragged chat is over, lit instead of the terminal in focus.
-function M.paint(frame, lines, top, drop_on)
-  frame:fill(style(COLORS.text, COLORS.background))
-  for y = 1, math.min(frame.height, #lines - top + 1) do
-    local line = lines[top + y - 1]
-    local background = background_of(line.row, drop_on)
-    frame:row(y):fill(style(COLORS.text, background))
-    local x = 1
-    for _, span in ipairs(line.spans) do x = frame:print(x, y, style(span[1], background, span[3])(span[2])) end
-    if line.right then frame:print_right(y, style(line.right.color, background)(line.right.text .. " ")) end
+local MOST_CARDS = 5
+
+local function card_lines(terminal, here, width, context)
+  local group, row = context.group(terminal), { kind = "card", terminal = terminal, here = terminal.block == here }
+  local marks = { { color = COLORS[group], text = (look.mark(group, context.tick):gsub("^ ", "")) } }
+  if context.pins[terminal.block] then table.insert(marks, 1, { color = COLORS.pinned, text = ICONS.pin }) end
+  local title = { row = row, right = marks, spans = {
+    { COLORS.border, EDGE }, { COLORS.text, look.fit(look.chat_title(terminal, context), width - EDGE_WIDTH - look.width_of(marks) - 1) },
+  } }
+  local place = { { COLORS.border, EDGE } }
+  for _, span in ipairs(look.where(terminal, look.room(width), context)) do place[#place + 1] = { COLORS.dim, span[2] } end
+  return { { spans = {} }, title, { row = row, spans = place } }
+end
+
+-- What wants you, below the tree, where it stays too; nothing when nobody does.
+function M.inbox(inbox, closed, here, width, context)
+  if #inbox == 0 or width < look.NARROWER_THAN then return {} end
+  local row = { kind = "inbox", key = "inbox", closed = closed }
+  local right = { { color = COLORS.dim, text = tostring(#inbox) }, chevron(row) }
+  local lines = { look.border(width), { row = row, right = right, spans = { { COLORS.border, EDGE }, { COLORS.dim, "Inbox" } } } }
+  if closed then return lines end
+  for i = 1, math.min(#inbox, MOST_CARDS) do
+    for _, line in ipairs(card_lines(inbox[i], here, width, context)) do lines[#lines + 1] = line end
   end
+  lines[#lines + 1] = { spans = {} }
+  return lines
+end
+
+-- What on a line does something besides its row: { button, from, to = its cells, the first being 1, text, color, hint }.
+-- One on the right has a cell more on each side.
+local function buttons_in(line, width)
+  local buttons, from = {}, width - look.width_of(line.right or {}) + 1
+  if line.icon then
+    local before = rex.text.width(line.spans[1][2])
+    buttons[1] = { button = line.icon, from = before + 1, to = before + ICON_WIDTH - 1, text = "" }
+  end
+  for _, span in ipairs(line.right or {}) do
+    local to = from + rex.text.width(span.text)
+    if span.button then buttons[#buttons + 1] = { button = span.button, from = from - 1, to = to, text = " " .. span.text .. " ", color = span.color, hint = span.hint } end
+    from = to + GAP
+  end
+  return buttons
+end
+
+-- What a click at x on a line does besides its row; nil for the row itself.
+function M.button_at(line, x, width)
+  for _, button in ipairs(buttons_in(line, width)) do
+    if x >= button.from and x <= button.to then return button.button end
+  end
+  return nil
+end
+
+local function is_lit(row, drop_on)
+  if not row then return false end
+  if drop_on then return row.heading and row.project == drop_on end
+  return row.here
+end
+
+local function rgb(color)
+  local red, green, blue = color:match("#(%x%x)(%x%x)(%x%x)")
+  return tonumber(red, 16) .. ";" .. tonumber(green, 16) .. ";" .. tonumber(blue, 16)
+end
+
+-- On the pane's own background, which lets Rex's glass through as beside the tree.
+local function painted(text, color, bold)
+  return string.format("\27[0;%s38;2;%sm%s", bold and "1;" or "", rgb(color), (text:gsub("%c", "")))
+end
+
+local function painted_line(line, width)
+  local parts, used = {}, 0
+  for _, span in ipairs(line.spans) do
+    parts[#parts + 1] = painted(span[2], span[1], span[3])
+    used = used + rex.text.width(span[2])
+  end
+  parts[#parts + 1] = painted((" "):rep(width - used - look.width_of(line.right or {})), COLORS.text)
+  for i, span in ipairs(line.right or {}) do
+    parts[#parts + 1] = painted((i > 1 and (" "):rep(GAP) or "") .. span.text, span.color)
+  end
+  parts[#parts + 1] = painted(line.last or EDGE, COLORS.border)
+  return table.concat(parts)
+end
+
+local NOT_CLICKED = { top = true, projects = true }
+
+local function is_clicked(row)
+  return row ~= nil and not NOT_CLICKED[row.kind] and row.does ~= "nothing"
+end
+
+local function painted_button(button)
+  if button.text == "" then return "" end
+  local hint = button.hint and "\27[" .. EDGE_WIDTH + 1 .. "G" .. painted(button.hint, COLORS.dim) or ""
+  return hint .. "\27[" .. button.from .. "G" .. painted(button.text, COLORS.text)
+end
+
+-- The lines in view, for every row of the pane, each as pane.pl takes it: { its row's first line, or "" when a click there
+-- does nothing, 1 when lit, the cells before its card, its picture, the line, then for each button its first and last cell and it under
+-- the mouse }.
+-- drop_on: the project a dragged chat is over, lit instead of the terminal in focus.
+function M.screen(lines, width, height, drop_on)
+  local screen, first_of = {}, {}
+  for y = 1, height do
+    local line = lines[y] or { spans = {} }
+    local clicked = is_clicked(line.row)
+    if clicked then first_of[line.row] = first_of[line.row] or y end
+    local parts = {
+      clicked and first_of[line.row] or "", clicked and is_lit(line.row, drop_on) and 1 or 0,
+      clicked and rex.text.width(line.spans[1][2]) or 0, line.picture or "", painted_line(line, width),
+    }
+    for _, button in ipairs(buttons_in(line, width)) do
+      table.move({ button.from, button.to, painted_button(button) }, 1, 3, #parts + 1, parts)
+    end
+    screen[y] = table.concat(parts, "\31")
+  end
+  return screen
 end
 
 return M

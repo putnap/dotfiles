@@ -48,6 +48,16 @@ local function move_cursor(direction)
     require("smart-splits")["move_cursor_" .. direction]()
 end
 
+-- Without a split to give space to, Rex resizes the pane; it is no multiplexer smart-splits knows.
+local function resize(fn, direction)
+    local rex = require("config.rex")
+    if rex.is_here() and vim.fn.winnr("$") == 1 then
+        rex.tell("resize", direction)
+    else
+        require("smart-splits")[fn](resize_amount())
+    end
+end
+
 for key, spec in pairs(smart_splits) do
     local fn, desc = spec[1], spec[2]
     local direction = fn:match("^move_cursor_(%a+)$")
@@ -55,7 +65,7 @@ for key, spec in pairs(smart_splits) do
         if direction then
             move_cursor(direction)
         else
-            require("smart-splits")[fn](resize_amount())
+            resize(fn, fn:match("^resize_(%a+)$"))
         end
     end, { desc = desc })
 end

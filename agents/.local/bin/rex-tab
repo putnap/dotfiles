@@ -1,44 +1,102 @@
 #!/usr/bin/env bash
-# Starts a session of its own in this chat's Rex project, on this machine, and prints its block:
-#   rex-tab <name> [--cwd <folder>] -- <command…>
+# Starts a session of its own in this chat's Rex project, on this machine or another, and prints its block:
+#   rex-tab <name> [--on <machine>] [--cwd <folder>] -- <command…>
+#   rex-tab --report <text>      in what was started so: types the text into the chat that asked for it
+# --on: a machine Rex is connected to, `mac` for the Mac itself. The folder is then one there, from its home if not a full
+# path. From another machine than the Mac you are asked on the Mac first. $REX_ASKED_BY in the new session is this chat's
+# block, as this machine knows it.
 # Rex's own `rex run` opens it on this machine's server, unseen by the Mac whose project the chat is in. So this
 # asks the Mac's tree (rex/.config/rex/tree/tabs.lua) through the chat's terminal. All that is sent is an id: the
-# command waits in a file only this account can read, so nothing a terminal prints can make Rex run something.
+# command or the report waits in a file only this account can read, so nothing a terminal prints can make Rex run something.
 set -euo pipefail
 
 REQUESTS=$HOME/.local/state/rex-tab
 SECONDS_TO_WAIT=20
+# Somebody may have to allow it; an agent's command ends after 120 (tabs.lua's ALLOWED_WITHIN is less).
+SECONDS_TO_WAIT_ELSEWHERE=110
 
 main() {
-  if [[ ${1:-} == --begin ]]; then begin "${2:-}"; else ask "$@"; fi
+  case ${1:-} in
+    --begin) begin "${2:-}" ;;
+    --show) show "${2:-}" ;;
+    --answer) answer "${2:-}" "${3:-}" ;;
+    --report) report "$@" ;;
+    *) ask "$@" ;;
+  esac
 }
 
 ask() {
-  local name=${1:-} folder=$PWD terminal id
+  local name=${1:-} machine='' folder='' seconds=$SECONDS_TO_WAIT said
   [[ -n $name && $name != -* ]] || usage
   shift
-  if [[ ${1:-} == --cwd ]]; then folder=$(cd "${2:?--cwd needs a folder}" && pwd); shift 2; fi
+  while [[ ${1:-} == --on || ${1:-} == --cwd ]]; do
+    [[ -n ${2:-} ]] || usage
+    if [[ $1 == --on ]]; then machine=$2; else folder=$2; fi
+    shift 2
+  done
   [[ ${1:-} == -- && $# -gt 1 ]] || usage
+  [[ $machine =~ ^[A-Za-z0-9_.-]*$ ]] || usage
+  if [[ -z $machine ]]; then folder=$(cd "${folder:-.}" && pwd); fi
   shift
+  if [[ -n $machine ]]; then seconds=$SECONDS_TO_WAIT_ELSEWHERE; fi
+  said=$(ask_the_tree open-tab "$machine" "$seconds" "$name" "$folder" "$@")
+  [[ $said == block:* ]] || fail "$said"
+  echo "$said"
+}
+
+report() {
+  [[ $# == 2 && -n $2 ]] || usage
+  local said
+  said=$(ask_the_tree report '' "$SECONDS_TO_WAIT" report '' "$2")
+  [[ $said == sent ]] || fail "$said"
+  echo "Sent. If a question is open in that chat, it gets this after the answer."
+}
+
+# ask_the_tree KIND MACHINE SECONDS NAME FOLDER WORD…: what it answers.
+ask_the_tree() {
+  local kind=$1 machine=$2 seconds=$3 terminal id record
   [[ -n ${REX_BLOCK:-} ]] || fail "this is not a Rex terminal"
   terminal=$(own_terminal) || fail "this chat has no terminal to ask through"
   id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-  trap "signal clear $id $terminal; rm -rf '$REQUESTS/$id'" EXIT
-  save "$id" "$name" "$folder" "$@"
-  wait_for_tab "$id" "$terminal"
+  record=$kind/$id${machine:+/$machine}
+  trap "signal clear $record $terminal; rm -rf '$REQUESTS/$id'" EXIT
+  save "$id" "${@:4}"
+  wait_for_answer "$id" "$record" "$terminal" "$seconds"
 }
 
 # In the new tab: says which block it is, then becomes the command.
 begin() {
   local request=$REQUESTS/$1 word command=()
-  [[ $1 =~ ^[0-9a-f]{32}$ && -d $request ]] || fail "nobody is waiting for this tab"
+  is_waiting "$1" || fail "nobody is waiting for this tab"
   while IFS= read -r -d '' word; do command+=("$word"); done < "$request/command"
   printf '\033]0;%s\007' "$(cat "$request/name")"
   cd "$(cat "$request/folder")"
-  printf '%s\n' "$REX_BLOCK" > "$request/block.part"
-  mv "$request/block.part" "$request/block"
+  REX_ASKED_BY=$(cat "$request/asker")
+  export REX_ASKED_BY
+  answer "$1" "$REX_BLOCK"
   exec "${command[@]}"
 }
+
+# For the Mac, which starts one on another machine itself: the name, the folder and each word, in hex, a line each.
+show() {
+  local request=$REQUESTS/$1 word
+  is_waiting "$1" || fail "nobody is waiting for this tab"
+  hex < "$request/name"
+  hex < "$request/folder"
+  while IFS= read -r -d '' word; do printf '%s' "$word" | hex; done < "$request/command"
+  echo .
+}
+
+# The new session's block, or why there is none.
+answer() {
+  local request=$REQUESTS/$1
+  is_waiting "$1" || fail "nobody is waiting for this tab"
+  printf '%s\n' "$2" > "$request/answer.part"
+  mv "$request/answer.part" "$request/answer"
+}
+
+is_waiting() { [[ $1 =~ ^[0-9a-f]{32}$ && -d $REQUESTS/$1 ]]; }
+hex() { od -An -v -tx1 | tr -d ' \n'; echo; }
 
 save() {
   local request=$REQUESTS/$1
@@ -46,23 +104,27 @@ save() {
   mkdir -p "$request"
   printf '%s' "$2" > "$request/name"
   printf '%s' "$3" > "$request/folder"
+  printf '%s' "$REX_BLOCK" > "$request/asker"
   printf '%s\0' "${@:4}" > "$request/command"
 }
 
 # Asked again every other second: a chat that clears its own status takes the request with it.
-wait_for_tab() {
+wait_for_answer() {
   local waited
-  for ((waited = 0; waited < SECONDS_TO_WAIT; waited++)); do
-    if ((waited % 2 == 0)); then signal idle "$1" "$2"; fi
+  for ((waited = 0; waited < $4; waited++)); do
+    if ((waited % 2 == 0)); then signal idle "$2" "$3"; fi
     sleep 1
-    if [[ -f $REQUESTS/$1/block ]]; then cat "$REQUESTS/$1/block"; return; fi
+    if [[ -f $REQUESTS/$1/answer ]]; then
+      cat "$REQUESTS/$1/answer"
+      return
+    fi
   done
-  fail "Rex did not open the tab; is Rex, with its tree, running on the Mac?"
+  fail "Rex did not answer within $4 seconds; is Rex, with its tree, running on the Mac, and did somebody there allow what you start on another machine?"
 }
 
 # A record of the Program Status Protocol (OSC 7501) under an id of its own, beside the chat's status.
 signal() {
-  printf '\033]7501;state=%s:id=open-tab/%s\033\\' "$1" "$2" > "$3"
+  printf '\033]7501;state=%s:id=%s\033\\' "$1" "$2" > "$3"
 }
 
 # An agent runs commands without a terminal; the nearest process above that has one is the agent.
@@ -76,7 +138,7 @@ own_terminal() {
   return 1
 }
 
-usage() { echo "usage: rex-tab <name> [--cwd <folder>] -- <command…>" >&2; exit 2; }
+usage() { echo "usage: rex-tab <name> [--on <machine>] [--cwd <folder>] -- <command…> | rex-tab --report <text>" >&2; exit 2; }
 fail() { echo "rex-tab: $1" >&2; exit 1; }
 
 main "$@"

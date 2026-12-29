@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Has Rex open a file of this machine in the Neovim of this chat's tab, or in one that floats over the tab:
+#   rex-open <full path> [line] [column]
+# A page of this machine's ~/artifacts opens on the Mac, in the browser, when this is another machine.
+# Rex's tree on the Mac (rex/.config/rex/tree/clicked.lua) hears of it through the chat's terminal. Any text in a terminal
+# could say the same, so all that is said is an id: the path waits in a file only this account can read, and Neovim reads
+# it there itself (nvim/.config/nvim/lua/config/rex.lua).
+set -euo pipefail
+
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}
+REQUESTS=$STATE/rex-open
+
+main() {
+  case ${1:-} in
+    --in) in_neovim "${2:-}" "${3:-}" ;;
+    --float) float "${2:-}" ;;
+    --page) page "${2:-}" ;;
+    /*) ask "$1" "${2:-0}" "${3:-1}" ;;
+    *) fail "usage: rex-open <full path> [line] [column]" ;;
+  esac
+}
+
+ask() {
+  local terminal id kind=open-file
+  [[ -f $1 ]] || fail "$1 is not a file"
+  [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ ]] || fail "the line and column are numbers"
+  terminal=$(own_terminal) || fail "this chat has no terminal to ask through"
+  [[ $1 != "$HOME"/artifacts/*.html ]] || kind=open-page
+  id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  save "$id" "$@"
+  printf '\033]7501;state=idle:id=%s\033\\\033]7501;state=clear:id=%s\033\\' "$kind/$id" "$kind/$id" > "$terminal"
+}
+
+# save ID PATH LINE COLUMN
+save() {
+  umask 077
+  mkdir -p "$REQUESTS"
+  # Those Rex never came for.
+  find "$REQUESTS" -type f -mmin +5 -delete
+  printf '%s %s\n%s' "$3" "$4" "$2" > "$REQUESTS/$1"
+}
+
+# For the Mac, which found the Neovim: by its process, as Rex knows it. A login shell knows where nvim is.
+in_neovim() {
+  is_waiting "$1" && [[ $2 =~ ^[0-9]+$ ]] || fail "nobody asked for this"
+  exec "${SHELL:-/bin/sh}" -lc 'exec nvim --server "$0" --remote-expr "$1"' \
+    "$STATE/nvim/rex/$2.sock" "v:lua.require'config.rex'.open_requested('$1')"
+}
+
+float() {
+  is_waiting "$1" || fail "nobody asked for this"
+  exec nvim -c "lua require('config.rex').float_requested('$1')"
+}
+
+# The page's path under ~/artifacts.
+page() {
+  is_waiting "$1" || fail "nobody asked for this"
+  local path
+  path=$(tail -n +2 "$REQUESTS/$1")
+  rm "$REQUESTS/$1"
+  printf '%s\n' "${path#"$HOME"/artifacts/}"
+}
+
+is_waiting() { [[ $1 =~ ^[0-9a-f]{32}$ && -f $REQUESTS/$1 ]]; }
+
+# Claude runs this without a terminal; the nearest process above that has one is Claude.
+own_terminal() {
+  local pid=$$ name
+  while [[ $pid -gt 1 ]]; do
+    name=$(ps -o tty= -p "$pid" | tr -d ' ')
+    if [[ $name != \?* && -c /dev/$name ]]; then printf '/dev/%s\n' "$name"; return; fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+  done
+  return 1
+}
+
+fail() { echo "rex-open: $1" >&2; exit 1; }
+
+main "$@"
