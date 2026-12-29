@@ -31,6 +31,7 @@ local function add_window(found, session, window, machine_of, ears)
   for _, layer in ipairs(window.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
       if not names.is_ours(block) then own.terminals[#own.terminals + 1] = block.block_id end
+      if block.flavor == names.FILES then own.files = block.block_id end
       if block.flavor == names.SHELL and not names.is_ours(block) then
         found.terminals[#found.terminals + 1] = terminal(session, window, block, machine_of, ears)
       end
@@ -65,7 +66,7 @@ local function machine_names()
 end
 
 -- { sessions = { { id, name, project, tabs = how many } },
---   windows = { { id, session, layout, focused, sidebar, panel, popup, terminals = { id } } },
+--   windows = { { id, session, layout, focused, sidebar, panel, popup, files = its file browser, terminals = { id } } },
 --   terminals = { { block, window, session, project, host, machine, folder, title, program, state, message, reason, reachable,
 --     tab_requests = as tabs.lua reads them, pixels = its width, ports = { { port, program } }, resume = the command that brings it back } } }
 -- A project is every session whose name starts with it: each chat is a session of its own, with tabs of its own.

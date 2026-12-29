@@ -165,16 +165,22 @@ function M.inbox(found, pins)
   return pinned
 end
 
--- Every terminal as drawn, and which of them is the one in focus.
-local function stops_in(rows)
-  local stops, at = {}, nil
-  for _, row in ipairs(rows) do
-    if row.terminal then
-      stops[#stops + 1] = row.terminal
-      if row.here then at = #stops end
-    end
+-- The first that is_stop after the row in focus, one row at a time, 1 down or -1 up, round the ends.
+local function walk(rows, by, is_stop)
+  local at = by > 0 and 0 or #rows + 1
+  for i, row in ipairs(rows) do
+    if row.here then at = i end
   end
-  return stops, at
+  for offset = 1, #rows do
+    local terminal = rows[(at + by * offset - 1) % #rows + 1].terminal
+    if terminal and is_stop(terminal) then return terminal end
+  end
+  return nil
+end
+
+-- The next chat as drawn, past the shells, as herdr's: also from the shell you are in.
+function M.step(rows, by)
+  return walk(rows, by, function(terminal) return M.group(terminal) ~= "shell" end)
 end
 
 -- The one `by` places after stops[at], round the ends.
@@ -182,12 +188,6 @@ local function step_in(stops, at, by)
   if #stops == 0 then return nil end
   local from = at or (by > 0 and 0 or 1)
   return stops[(from + by - 1) % #stops + 1]
-end
-
--- The next terminal from the one in focus.
-function M.step(rows, by)
-  local stops, at = stops_in(rows)
-  return step_in(stops, at, by)
 end
 
 function M.step_inbox(inbox, here, by)
@@ -200,12 +200,7 @@ end
 
 -- The next chat from the one in focus that waits for you, round the end.
 function M.next_waiting(rows)
-  local stops, at = stops_in(rows)
-  for offset = 1, #stops do
-    local terminal = step_in(stops, at, offset)
-    if M.group(terminal) == "blocked" then return terminal end
-  end
-  return nil
+  return walk(rows, 1, function(terminal) return M.group(terminal) == "blocked" end)
 end
 
 -- The chat that came to need you last.

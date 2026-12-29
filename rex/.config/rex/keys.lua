@@ -43,6 +43,9 @@ local KEYS = {
   { "ctrl+shift+l", "issue_beside" },
 }
 
+-- Keys Rex has itself, for the hints of the tree's buttons.
+local REX_KEYS = { { "cmd+shift+p", "client.palette.toggle" }, { "cmd+,", "client.settings" } }
+
 local PREFIX = "ctrl+\\>"
 local AFTER_PREFIX = {
   { "ctrl+\\", "pane.send_key", { key = "ctrl+\\" } },
@@ -63,7 +66,7 @@ local AFTER_PREFIX = {
   { "shift+n", "new_project" },
   { "shift+4", "rename_project" },
   { "shift+w", "rename_project" },
-  { "shift+d", "session.close" },
+  { "shift+d", "close_session" },
   -- Panes
   { "v", "pane.split", { direction = "right" } },
   { "\\", "pane.split", { direction = "right" } },
@@ -80,7 +83,7 @@ local AFTER_PREFIX = {
   { "shift+[", "swap_pane", { direction = "left" } },
   { "shift+]", "swap_pane", { direction = "right" } },
   { "z", "pane.zoom" },
-  { "x", "pane.close" },
+  { "x", "close_pane" },
   -- The chat
   { "space", "menu" },
   { "m", "pin" },
@@ -117,18 +120,30 @@ local function readable(key)
 end
 
 -- Every key in one list to search; enter does it.
-rex.action{
-  name = "all_keys", title = "All keys…",
-  run = function()
-    local items = {}
-    for i, key in ipairs(KEYS) do items[i] = { id = tostring(i), title = readable(key), detail = key[1]:gsub(">", " ") .. "" } end
-    local chosen = KEYS[tonumber(rex.ui.pick{ title = "All keys", placeholder = "Search the keys", items = items } or 0)]
-    if not chosen then return end
-    if chosen[2]:find(".", 1, true) then rex.client.queue(chosen[2], chosen[3]) else rex.invoke(chosen[2], chosen[3]) end
-  end,
-}
+local function offer_all()
+  local items = {}
+  for i, key in ipairs(KEYS) do items[i] = { id = tostring(i), title = readable(key), detail = key[1]:gsub(">", " ") .. "" } end
+  local chosen = KEYS[tonumber(rex.ui.pick{ title = "All keys", placeholder = "Search the keys", items = items } or 0)]
+  if not chosen then return end
+  if chosen[2]:find(".", 1, true) then rex.client.queue(chosen[2], chosen[3]) else rex.invoke(chosen[2], chosen[3]) end
+end
+
+local GLYPHS = { cmd = "⌘", ctrl = "⌃", shift = "⇧", alt = "⌥" }
+
+-- "⌘⇧P": an action's first key without ctrl+\ before it; nil without one.
+function M.glyphs_of(action)
+  for _, keys in ipairs({ KEYS, REX_KEYS }) do
+    for _, key in ipairs(keys) do
+      if key[2] == action and not key[1]:find(">", 1, true) then
+        return (key[1]:gsub("[^+]+", function(part) return GLYPHS[part] or part:upper() end):gsub("%+", ""))
+      end
+    end
+  end
+  return nil
+end
 
 function M.bind_all()
+  rex.action{ name = "all_keys", title = "All keys…", run = offer_all }
   for _, key in ipairs(KEYS) do rex.bind(key[1], key[2], key[3]) end
 end
 

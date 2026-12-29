@@ -73,7 +73,7 @@ local function folder_to_start_in(shared, terminal)
 end
 
 local function place_in_focus(shared, window)
-  return shared.terminal_named(shared.last_focused[window.id]) or { machine = "local", folder = "" }
+  return shared.terminal_named(shared.last_terminal[window.id]) or { machine = "local", folder = "" }
 end
 
 -- Where a project's main chat runs, or ran.
@@ -154,20 +154,21 @@ end
 local DELETE = names.text_of(names.FOLDER .. "/worktree-remove.sh")
 local DELETES_WITHIN = 600
 
-local function close_terminals_in(shared, machine, folder)
-  for _, terminal in ipairs(shared.terminals) do
-    if terminal.machine == machine and (terminal.folder .. "/"):sub(1, #folder + 1) == folder .. "/" then
-      rex.call("block.close", { session_id = terminal.session, block_id = terminal.block })
-    end
-  end
+local function is_in(terminal, machine, folder)
+  return terminal.machine == machine and (terminal.folder .. "/"):sub(1, #folder + 1) == folder .. "/"
 end
 
--- What is lost is asked first; what became of it is a notification, as git may take a while.
-function M.remove_worktree(shared, window, terminal)
+-- What is lost is asked first; what became of it is a notification, as git may take a while. closes_session: the terminals
+-- that its session has elsewhere go too.
+function M.remove_worktree(shared, window, terminal, closes_session)
   ask_about_worktree(shared, window, "remove", terminal, function(answer)
     local label, folder, lost = answer:match("^([^\t]*)\t([^\t]*)\t(.*)$")
     local name, words = folder:match("[^/]*$"), { "bash", "-c", DELETE, "bash", "delete", folder, lost }
-    close_terminals_in(shared, label, folder)
+    for _, other in ipairs(shared.terminals) do
+      if is_in(other, label, folder) or closes_session and other.session == terminal.session then
+        rex.call("block.close", { session_id = other.session, block_id = other.block })
+      end
+    end
     background.ask(shared.underway, background.on(machine_named(shared, label), words), DELETES_WITHIN, function(problem)
       background.notify(problem == "" and "Worktree deleted" or "Worktree not deleted", problem == "" and name or name .. ": " .. problem)
     end)
@@ -324,11 +325,22 @@ local HUNK = [[
   exec hunk diff --watch --transparent-bg --agent-notes $base
 ]]
 
+-- Each is asked: hunk starts from a shell, and what was read may still say that one.
 local function hunk_beside(shared, terminal)
   for _, other in ipairs(shared.terminals) do
-    if other.window == terminal.window and other.program == "hunk" then return other end
+    local runs = other.window == terminal.window and other.reachable and names.ask(other.block, "process").foreground
+    if runs and runs.name == "hunk" then return other end
   end
   return nil
+end
+
+-- shown: a block, as a layout names it.
+local function open_beside(terminal, shown)
+  local made, problem = rex.session.new_split{
+    session_id = terminal.session, anchor_id = terminal.block, direction = "horizontal", side = "after", focus = true, layout = { block = shown },
+  }
+  complain(problem, "could not open " .. shown.flavor .. " beside " .. terminal.title)
+  if made then rex.session.disown_block{ session_id = terminal.session, block_ids = made.block_ids } end
 end
 
 -- folder: a worktree the chat works in, when it isn't the chat's own.
@@ -336,12 +348,22 @@ function M.open_review(shared, window, terminal, folder)
   M.go_to(shared, window, terminal)
   local open = hunk_beside(shared, terminal)
   if open then return M.focus(open) end
-  local made, problem = rex.session.new_split{
-    session_id = terminal.session, anchor_id = terminal.block, direction = "horizontal", side = "after", focus = true,
-    layout = { block = { flavor = names.SHELL, host = terminal.host, options = { cwd = folder or terminal.folder, command = { "sh", "-c", HUNK } } } },
-  }
-  complain(problem, "could not open the review")
-  if made then rex.session.disown_block{ session_id = terminal.session, block_ids = made.block_ids } end
+  open_beside(terminal, { flavor = names.SHELL, host = terminal.host, options = { cwd = folder or terminal.folder, command = { "sh", "-c", HUNK } } })
+end
+
+local function files_beside(shared, terminal)
+  for _, window in ipairs(shared.windows) do
+    if window.id == terminal.window then return window.files end
+  end
+  return nil
+end
+
+-- Rex's file browser in the chat's folder, as herdr's Files panel.
+function M.open_or_close_files(shared, window, terminal)
+  local open = files_beside(shared, terminal)
+  if open then return rex.call("block.close", { session_id = terminal.session, block_id = open }) end
+  M.go_to(shared, window, terminal)
+  open_beside(terminal, { flavor = names.FILES, host = terminal.host, options = { working_dir = terminal.folder } })
 end
 
 function M.open_or_close_review(shared, window, terminal)

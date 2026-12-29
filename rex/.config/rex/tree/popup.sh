@@ -50,10 +50,14 @@ allow() {
   local answer=$1 title=$2 folder=$3 asked picked
   shift 3
   asked=$(printf 'in %s\n\n' "${folder:-the home folder}"; printf '%s ' "$@")
+  notify "$title" "$*"
   picked=$(printf 'No\nYes, run it\n' | ASKED=$(visible <<<"$asked") choose --no-input --no-info --header="$(visible <<<"$title")" \
     --bind='left-click:accept' --preview='printf "%s\n" "$ASKED"' --preview-window=down,80%,wrap) || picked=No
   if [ "$picked" = No ]; then printf no > "$answer"; else printf yes > "$answer"; fi
 }
+
+# A notification of Rex's: a click on it goes to the pane that sent it, which none of macOS's own does. A ";" ends its title.
+notify() { printf '\033]777;notify;%s;%s\033\\' "$(printf %s "$1" | visible | tr '\n;' ' ,')" "$(printf %s "${2:0:200}" | visible | tr '\n' ' ')"; }
 
 # Control characters could hide a part of what is asked.
 visible() { LC_ALL=C tr '\000-\010\013-\037\177' '?'; }

@@ -52,7 +52,7 @@ local ASKS = {
   { "pull_request", "Open the pull request" }, { "issue", "Open the Linear issue" },
   { "issues", "Linear issues…" }, { "issue_beside", "Show this chat's Linear issue beside it" },
   { "pick_worktree", "Open or make a worktree…" }, { "remove_worktree", "Delete this worktree…" },
-  { "show_or_hide_panel", "Show or hide the project panel" },
+  { "show_or_hide_panel", "Show or hide the project panel" }, { "files", "Show or hide this chat's files" },
 }
 for _, asks in ipairs(ASKS) do
   rex.action{ name = asks[1], title = asks[2], run = function(ctx) ask_tree(ctx, "ask", { what = asks[1] }) end }
@@ -93,6 +93,19 @@ rex.action{
   run = function(ctx) panes.go_to_next(ctx.session_id, in_focus(ctx)) end,
 }
 
+-- A session in a worktree asks to delete the worktree with it, as in herdr.
+local function close_session(ctx, here)
+  if here.in_worktree then ask_tree(ctx, "ask", { what = "close_worktree" }) else rex.client.queue("session.close") end
+end
+
+local function is_only_terminal(ctx, terminal)
+  local own = 0
+  for _, block in ipairs(call(rex.session.list_blocks{ session_id = ctx.session_id }).blocks) do
+    if block.flavor ~= tree.KEEPER and not tree.is_ours(block) then own = own + 1 end
+  end
+  return own == 1 and in_focus(ctx) == terminal
+end
+
 -- What floats over a tab goes alone.
 rex.action{
   name = "close_tab", title = "Close the tab",
@@ -108,6 +121,11 @@ rex.action{
 
 -- Each gets the terminal in focus, as the tree's `here` tells it.
 local WITH_THIS_TERMINAL = {
+  { "close_session", "Close this session, and its worktree if you say so", close_session },
+  -- With its last pane a session closes.
+  { "close_pane", "Close this pane", function(ctx, here)
+    if is_only_terminal(ctx, here.block) and here.in_worktree then close_session(ctx, here) else rex.client.queue("pane.close") end
+  end },
   { "new_tab", "New tab here", function(ctx, here) open_tab(ctx, here, { host = here.host, cwd = here.cwd }) end },
   { "claude_in_tab", "Claude in a new tab here", function(ctx, here) open_tab(ctx, here, { host = here.host, cwd = here.cwd, command = { "claude" } }) end },
   { "claude_beside", "Claude beside this pane", function(ctx, here) chat.beside(ctx, here, { host = here.host, cwd = here.cwd, command = { "claude" } }) end },

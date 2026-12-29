@@ -2,6 +2,8 @@
 local M = {}
 
 M.SHELL = "com.superlogical.terminal.shell"
+-- Rex's own file browser.
+M.FILES = "com.superlogical.fs.browser"
 -- The tree's pane is a terminal of this label.
 M.TREE = "tree"
 -- So is the project panel's, on the right of a project's main chat (panel.lua).

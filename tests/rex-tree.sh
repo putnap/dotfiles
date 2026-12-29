@@ -142,6 +142,17 @@ brought "$wolt" "Wolt live orders" || fail "stepping back brought forward: $(in_
 step_from "$wolt" -1
 brought "$uber" "Uber provider url" || fail "stepping back again brought forward: $(in_front "$uber")"
 
+# Past the shells, listed or not, and from one too.
+shows "Shells" || fail "no shells to step past"
+click "$(line_of Shells)"; sleep 0.6
+here window new -s "$trendyol" --json >/dev/null; sleep 0.6
+step_from "$uber" -1
+until_true brought "$trendyol" "Trendyol catalog" || fail "stepping back from the first chat did not go round to the last one"
+here window new -s "$uber" --json >/dev/null; sleep 0.6
+step_from "$connect" 1
+until_true brought "$uber" "Uber provider url" || fail "stepping on from a shell did not go to a chat"
+click "$(line_of Shells)"; sleep 0.6
+
 # One key goes to the chat that waits, also from another project.
 here do tree_next_waiting -s "$wolt" >/dev/null 2>&1 || true
 until_true brought "$uber" "Uber provider url" || fail "the key did not bring the waiting chat forward"

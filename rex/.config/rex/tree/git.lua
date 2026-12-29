@@ -32,6 +32,11 @@ function M.of(git, terminal)
   return git.checkouts[at], git.pull_requests[at]
 end
 
+-- A linked one, which can be deleted. A submodule's .git folder is inside its parent's.
+function M.is_worktree(checkout)
+  return checkout ~= nil and checkout.top ~= checkout.main and not checkout.main:find("/.git/", 1, true)
+end
+
 function M.made_at(git, url)
   return git.made[key("local", url)]
 end

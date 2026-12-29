@@ -44,7 +44,11 @@ local function of_chat(shared, window, row)
     main_chat_item(shared, project, block),
     moves(shared, project, function(name) actions.move(shared, terminal, name) end),
     { { "New project from this chat…", function() actions.project_from(shared, window, terminal) end } },
-    project ~= rows.NO_PROJECT and { take_out } or {})
+    project ~= rows.NO_PROJECT and { take_out } or {},
+    {
+      { "Files", function() actions.open_or_close_files(shared, window, terminal) end },
+      { "Changes", function() actions.open_or_close_review(shared, window, terminal) end },
+    })
 end
 
 local function of_ended(shared, window, row)

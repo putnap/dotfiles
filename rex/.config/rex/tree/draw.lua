@@ -1,5 +1,6 @@
 -- The rows as lines of text, in herdr's look: Catppuccin Mocha, a chat's place under its title.
 local look = require("tree.look")
+local keys = require("keys")
 
 local M = {}
 
@@ -7,10 +8,11 @@ local COLORS, ICONS = look.COLORS, look.ICONS
 local GUIDE, EDGE, EDGE_WIDTH, ICON_WIDTH, GAP = look.GUIDE, look.EDGE, look.EDGE_WIDTH, look.ICON_WIDTH, look.GAP
 -- The room of a chat's state, which is a picture (cards.pl).
 local UNDER_MARK = (" "):rep(ICON_WIDTH)
--- What the top row's icons do, as herdr's, and what the row says while the mouse is on one.
+-- What the top row's icons do, as herdr's, what the row says while the mouse is on one, and the action whose key it adds.
 local TOP_ICONS = {
-  { "search", ICONS.search, "Go to a chat" }, { "commands", ICONS.commands, "Commands" }, { "add_machine", ICONS.server, "Add a machine" },
-  { "settings", ICONS.settings, "Settings" }, { "new_loose_chat", ICONS.edit, "New chat" }, { "narrow_or_widen", ICONS.sidebar, "Narrow" },
+  { "search", ICONS.search, "Go to a chat", "search" }, { "commands", ICONS.commands, "Commands", "client.palette.toggle" },
+  { "add_machine", ICONS.server, "Add a machine", "client.host.add" }, { "settings", ICONS.settings, "Settings", "client.settings" },
+  { "new_loose_chat", ICONS.edit, "New chat" }, { "narrow_or_widen", ICONS.sidebar, "Narrow", "tree_toggle" },
 }
 
 local function chevron(row)
@@ -161,13 +163,21 @@ function M.lines(rows, width, context)
   return lines
 end
 
+-- "Settings  ⌘,"
+local function with_key(label, action)
+  local key = action and keys.glyphs_of(action)
+  return key and label .. "  " .. key or label
+end
+
 -- The row above the tree, which stays when it scrolls.
 function M.top(width)
   local icons = {}
   for _, icon in ipairs(TOP_ICONS) do
-    if width >= look.NARROWER_THAN then icons[#icons + 1] = { color = COLORS.muted, text = icon[2], button = icon[1], hint = icon[3] } end
+    if width >= look.NARROWER_THAN then icons[#icons + 1] = { color = COLORS.muted, text = icon[2], button = icon[1], hint = with_key(icon[3], icon[4]) } end
   end
-  if #icons == 0 then icons[1] = { color = COLORS.muted, text = ICONS.sidebar, button = "narrow_or_widen", hint = "Widen" } end
+  if #icons == 0 then icons[1] = { color = COLORS.muted, text = ICONS.sidebar, button = "narrow_or_widen", hint = with_key("Widen", "tree_toggle") } end
+  local room = width - EDGE_WIDTH - look.width_of(icons) - 1
+  for _, icon in ipairs(icons) do icon.hint = look.fit(icon.hint, room) end
   return { { row = { kind = "top" }, right = icons, spans = { { COLORS.border, "" } } } }
 end
 

@@ -4,6 +4,7 @@ set -euo pipefail
 . "$(dirname "$0")/rex-lab.sh"
 start_servers
 connect=$(new_session Connect)
+here events --all --json > "$lab/events" 2>&1 & servers+=($!)
 until_true block "$connect" tree || fail "no tree"
 shown "$(block "$connect" tree)" 44 44
 
@@ -29,7 +30,9 @@ host_of() { local id; for id in $(ids_in Connect); do here block list -s "$id" -
 refused=$(asks_from refused mac --host devbox)
 until_true popup_says "$refused" "two  words" || until_true popup_says "$refused" "two  words" || fail "nothing asks to allow it: $(cat "$lab/refused")"
 popup_says "$refused" "in $lab/found" || fail "the question does not say in which folder"
-until_true grep -qF "on mac" "$lab/notified" || fail "no notification tells of the question"
+# From the question's own pane: a click on it goes there.
+tells_of_question() { jq -e --arg block "$(popup_in "$refused")" 'select(.. | strings | . == $block) | select(.. | .title? // "" | strings | endswith("wants to run this on mac"))' "$lab/events" >/dev/null; }
+until_true tells_of_question || fail "no notification tells of the question: $(cat "$lab/events")"
 type_into "$refused" $'\r'
 until_true said refused "ended 1" || fail "a refusal is no failure to the chat"
 said refused "not allowed to start this on mac" || fail "the chat is not told that it was refused: $(cat "$lab/refused")"

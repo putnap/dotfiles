@@ -41,7 +41,8 @@ local shared = {
   animated = false,  -- while a chat works or waits
   pressed_at = 0,    -- when the mouse was last pressed in a tree
   popup = popup.new(),
-  last_focused = {}, -- { window = its terminal last in focus, by block }: clicking the tree focuses the tree
+  last_focused = {}, -- { window = its pane last in focus, by block }: clicking the tree focuses the tree
+  last_terminal = {}, -- the same without the file browser, which is no terminal
   toggled = {},      -- the headings folded, or unfolded, against their default
   opened = {},       -- the requests for a tab already met (tabs.lua)
   tick = 0,
@@ -49,6 +50,8 @@ local shared = {
   reading_since = nil, -- while a read is under way
   settles_at = 0,    -- until then widths are looked after: they change only when something else does
   read_soon = false,
+  read_again = false, -- something changed while a read was under way
+  reads = 0,         -- how many have ended
 }
 shared.main = shared.store.main
 shared.widths = windows.new_state(shared.store.width, shared.store.tab_columns)
@@ -146,6 +149,11 @@ local function note_changes(terminals)
 end
 
 local function note_focus(found)
+  for _, terminal in ipairs(found.terminals) do
+    for _, window in ipairs(found.windows) do
+      if window.focused == terminal.block then shared.last_terminal[window.id] = terminal.block end
+    end
+  end
   for _, window in ipairs(found.windows) do
     for _, terminal in ipairs(window.terminals) do
       if terminal == window.focused then shared.last_focused[window.id] = terminal end
@@ -171,10 +179,13 @@ local function looks_different()
   shared.version = shared.version + 1
 end
 
+local function is_reading()
+  return shared.reading_since ~= nil and rex.time.now() - shared.reading_since < GIVE_UP_AFTER
+end
+
 local function refresh()
-  local now = rex.time.now()
-  if shared.reading_since and now - shared.reading_since < GIVE_UP_AFTER then return end
-  shared.reading_since = now
+  if is_reading() then return end
+  shared.reading_since, shared.read_again = rex.time.now(), false
   local found = server.read(shared.ears)
   work.name_chats(shared, found.terminals)
   server.name_sessions(found)
@@ -192,7 +203,14 @@ local function refresh()
   tabs.open_requested(shared, windows.held_share(shared.widths))
   reports.pass(shared)
   linear.write_world(shared)
-  shared.reading_since = nil
+  shared.reading_since, shared.reads = nil, shared.reads + 1
+  if shared.read_again then rex.after(0, refresh) end
+end
+
+-- One under way may have begun before what is to be read.
+local function read_anew()
+  shared.read_again = is_reading()
+  refresh()
 end
 
 -- Widths are measured each second and must read the same twice (windows.lua).
@@ -205,7 +223,7 @@ local function changed()
   shared.read_soon = true
   rex.after(0.1, function()
     shared.read_soon = false
-    refresh()
+    read_anew()
   end)
 end
 
@@ -220,10 +238,22 @@ local function window_with(block)
   return nil
 end
 
--- The terminal in focus in a tree's tab, or the last that was while the tree itself has it.
+local MET_WITHIN = 5
+
+-- A key may follow at once on the pane that just opened: it waits until that was read. Not read here, as Rex refuses a
+-- block's method some of the questions.
+local function meet(block)
+  if window_with(block) then return end
+  local asked_at, enough = rex.time.now(), shared.reads + (is_reading() and 2 or 1)
+  rex.after(0, read_anew)
+  while not window_with(block) and shared.reads < enough and rex.time.now() - asked_at < MET_WITHIN do rex.sleep(0.02) end
+end
+
+-- The terminal in focus in a tab, or the last that was while the tree itself or a file browser has it.
 local function in_focus(focused)
-  local window = window_of(focused)
-  return window and shared.last_focused[window.id] or focused
+  local window = window_with(focused)
+  if not window or shared.terminal_named(focused) then return focused end
+  return shared.last_terminal[window.id] or focused
 end
 
 -- One project is open at a time, as in herdr: the one the tab is in, until another is opened.
@@ -592,7 +622,9 @@ local ON_FOCUSED = {
   answer_notes = function(_, terminal) actions.answer_notes(shared, terminal) end,
   pull_request = function(window, terminal) actions.open_pull_request(shared, window, terminal) end,
   pick_worktree = function(window, terminal) actions.pick_worktree(shared, window, terminal) end,
-  remove_worktree = function(window, terminal) actions.remove_worktree(shared, window, terminal) end,
+  remove_worktree = function(window, terminal) actions.remove_worktree(shared, window, terminal, false) end,
+  close_worktree = function(window, terminal) actions.remove_worktree(shared, window, terminal, true) end,
+  files = function(window, terminal) actions.open_or_close_files(shared, window, terminal) end,
   issue = function(window, terminal) actions.open_issue(shared, window, terminal) end,
   issues = function(window, terminal) linear.open(shared, window, terminal) end,
   issue_beside = function(_, terminal) linear.open_beside(terminal) end,
@@ -603,14 +635,16 @@ Keeper.methods = {
   go = {
     description = "Where a key goes: step, step_inbox, next_waiting, latest_waiting, project or step_project",
     args = { to = "string", by = "integer?", focused = "string?" },
-    run = function(_, args) return gone_to(args, GO[args.to](args)) end,
+    run = function(_, args)
+      meet(args.focused)
+      return gone_to(args, GO[args.to](args))
+    end,
   },
   ask = {
     description = "Does something with the terminal in focus",
     args = { what = "string", focused = "string?" },
     run = function(_, args)
-      -- A key may follow at once on the pane that just opened.
-      if not window_with(args.focused) then refresh() end
+      meet(args.focused)
       local block = in_focus(args.focused)
       local window, terminal = window_with(block), shared.terminal_named(block)
       if window and terminal then ON_FOCUSED[args.what](window, terminal) end
@@ -618,11 +652,13 @@ Keeper.methods = {
     end,
   },
   here = {
-    description = "The terminal in focus: where it is, how its chat is brought back, and the tree's share of a new tab",
+    description = "The terminal in focus: where it is, whether in a worktree, how its chat is brought back, and the tree's share of a new tab",
     args = { focused = "string?" },
     run = function(_, args)
+      meet(args.focused)
       local terminal = shared.terminal_named(in_focus(args.focused)) or {}
       return { host = terminal.host, cwd = terminal.folder, block = terminal.block, window = terminal.window, resume = work.command_of(shared, terminal), state = terminal.state, title = terminal.title,
+        in_worktree = terminal.folder ~= nil and git.is_worktree(git.of(shared.git, terminal)),
         tree_share = windows.held_share(shared.widths) }
     end,
   },

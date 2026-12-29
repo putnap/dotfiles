@@ -93,11 +93,10 @@ local function window_of(shared, terminal)
   return nil
 end
 
--- In the chat's own tab, so that it takes no key typed in another; a notification tells of it.
+-- In the chat's own tab, so that it takes no key typed in another; the question sends a notification that leads to it.
 local function ask_to_allow(shared, terminal, request, command, on_allowed)
   local asked_at = rex.time.now()
   local title = terminal.title .. " wants to run this on " .. request.on
-  background.notify(title, command.name)
   local question = { "allow", title, command.folder, bounds = { 0.15, 0.15, 0.7, 0.7 } }
   for _, word in ipairs(command.words) do question[#question + 1] = word end
   popup.ask(shared.popup, window_of(shared, terminal), question, function(said)

@@ -26,7 +26,11 @@ heading=$(line_of Connect) plus=$'\xee\xa9\xa0'
 over "$heading" "$(column_of "$heading" "$plus")"
 until_true has_card "$heading" "$BUTTON" || fail "a button under the mouse is not lit"
 over 1 "$(column_of 1 $'\xee\xa9\xad')"
-until_true shows "Go to a chat" || fail "a button at the top does not say what it does"
+until_true shows "Go to a chat  ⌘P" || fail "a button at the top does not say what it does, and its key"
+over 1 "$(column_of 1 $'\xf3\xb0\x98\xb3')"
+until_true shows "Commands  ⌘⇧P" || fail "a button does not say Rex's own key"
+over 1 "$(column_of 1 $'\xf3\xb0\xa4\x8c')"
+until_true shows "New chat " || fail "a button without a key does not say what it does"
 over 1 44
 until_true hides "Go to a chat" || fail "the words stayed when the mouse left"
 has_no_card 1 "$BUTTON" || fail "a button stayed lit when the mouse left"

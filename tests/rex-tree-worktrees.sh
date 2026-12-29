@@ -53,6 +53,32 @@ gone() { [ ! -e "$fresh" ]; }
 until_true gone || until_true gone || until_true gone || fail "the worktree stayed: $(cat "$lab/notified")"
 until_true grep -qF "Worktree deleted" "$lab/notified" || fail "nobody was told"
 connect=$connect_was
+
+# Closing a session of a worktree, or its last pane, asks the same; without a yes nothing goes.
+session_with_tabs() { made=$(new_session Connect --shell none -c "$worktree" -- /bin/cat); until_true block "$made" tree || fail "no tree"; }
+is_gone() { ! here session list --json | jq -e --arg id "$1" '.sessions[] | select(.session_id == $id)' >/dev/null; }
+# Until git told the tree about its folder.
+until_known() { sleep 3; }
+session_with_tabs; until_known
+for key in close_pane close_session; do
+  connect=$made; press_well "$made" "$key"
+  until_true asks "Delete this worktree?" || fail "$key does not ask about the worktree"
+  type_in n; until_true no_popup || fail "another key did not close the question of $key"
+  [ -d "$worktree" ] || fail "$key deleted the worktree without a yes"
+  ! is_gone "$made" || fail "$key closed the session without a yes"
+done
+here window new -s "$made" --json --shell none -c "$lab/found" -- /bin/cat >/dev/null
+here focus -s "$made" "$(block "$made" shell)" >/dev/null; sleep 1
+press "$made" close_pane
+sleep 1; no_popup || fail "a pane that is not the session's last asks about the worktree"
+press_well "$made" close_session
+until_true asks "Delete this worktree?" || fail "a session with more tabs does not ask"
+until_true asks "enter: delete it" || fail "the question is not ready"
+type_in $'\r'
+session_and_worktree_gone() { is_gone "$made" && [ ! -e "$worktree" ]; }
+until_true session_and_worktree_gone || until_true session_and_worktree_gone || until_true session_and_worktree_gone || fail "the session or its worktree stayed: $(cat "$lab/notified")"
+connect=$connect_was
+until_known
 press_well "$connect" remove_worktree
 until_true asks "main checkout" || fail "the main checkout is not refused"
 type_in n; until_true no_popup || fail "the refusal did not close"
