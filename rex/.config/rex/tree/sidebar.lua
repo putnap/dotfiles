@@ -31,8 +31,9 @@ local tools = require("tools")
 local servers = require("tree.servers")
 
 local shared = {
-  sessions = {}, windows = {}, terminals = {}, machines = {},
+  sessions = {}, projects = {}, windows = {}, terminals = {}, machines = {},
   ended = {},        -- the projects' chats that ended (chats.lua)
+  coming_back = {},  -- { chat that ended = the terminal it comes back in }, by block (actions.lua)
   store = store.load(),
   looks = ready.new(),
   ears = heard.new(),
@@ -86,7 +87,8 @@ end
 -- tips = the tips it has, shows_tips = its program can, which one from before there were tips cannot,
 -- first_card = the first of the inbox in view, inbox = the lines that one takes, edge_pressed_at,
 -- ready = its program runs, lines = those in view, shown = them as text, title = the one its tab wears, drawn_from, pressed, drop_on,
--- opened = the project unfolded in it, false for none; nil for the one its tab is in }.
+-- opened = the project unfolded in it, false for none; nil before that is known,
+-- reveals, reveals_until = the chat gone to there, scrolled into view until then }.
 local trees = {}
 
 local function measure(tree, size)
@@ -197,6 +199,8 @@ local function refresh()
   local found = server.read(shared.ears)
   work.name_chats(shared, found.terminals)
   server.name_sessions(found)
+  found.projects = rows.in_order(shared.store.projects, found.sessions)
+  shared.store.projects = found.projects
   remember_chats(found.terminals)
   work.ask(shared, found.terminals)
   servers.ask(shared.servers, found.terminals, shared.machines)
@@ -205,7 +209,7 @@ local function refresh()
   note_focus(found)
   popup.follow_focus(shared.popup, found.windows)
   tools.follow_focus(shared.tools_seen, found.windows)
-  shared.sessions, shared.windows, shared.terminals = found.sessions, found.windows, found.terminals
+  shared.sessions, shared.projects, shared.windows, shared.terminals = found.sessions, found.projects, found.windows, found.terminals
   looks_different()
   -- At once: a key pressed in a session just started finds the tree through its keeper.
   windows.add_keepers(shared.widths, found.sessions)
@@ -238,6 +242,8 @@ local function changed()
   end)
 end
 
+local redraw_if_changed
+
 -- The tab a terminal is in.
 local function window_with(block)
   if window_of(block) then return window_of(block) end
@@ -267,29 +273,60 @@ local function in_focus(focused)
   return shared.last_terminal[window.id] or focused
 end
 
--- One project is open at a time, as in herdr: the one the tab is in, until another is opened.
+local function is_listed(project)
+  if project == rows.NO_PROJECT then return true end
+  for _, name in ipairs(shared.projects) do
+    if name == project then return true end
+  end
+  return false
+end
+
+-- One project is open at a time, as in herdr: the one its tab was in at first, until another is opened. It stays open
+-- when the chat moves out of it.
 local function open_project(tree, here)
-  if tree and tree.opened ~= nil then return tree.opened end
+  if tree.opened == false or tree.opened and is_listed(tree.opened) then return tree.opened end
   local terminal = shared.terminal_named(here)
-  return terminal and terminal.project
+  tree.opened = terminal and terminal.project
+  return tree.opened
+end
+
+-- The tree in a terminal's tab.
+local function tree_beside(block)
+  local window = window_with(block)
+  return window and trees[window.sidebar]
 end
 
 local function rows_for(focused)
-  local here, window = in_focus(focused), window_with(focused)
-  local tree = window and trees[window.sidebar]
-  return rows.build(shared, { here = here, open = open_project(tree, here), toggled = shared.toggled })
+  local here, tree = in_focus(focused), tree_beside(focused)
+  return rows.build(shared, { here = here, open = tree and open_project(tree, here), toggled = shared.toggled })
 end
 
--- Whoever goes to a chat finds it unfolded there.
-local function arrives_at(terminal)
+-- Every tab has a tree of its own, so the one arrived at takes after the one left. A chat in no project leaves open what was.
+local function take_after(tree, left, project)
+  tree.opened = project
+  if not left then return end
+  if project == rows.NO_PROJECT then tree.opened = open_project(left, in_focus(left.id)) end
+  tree.top, tree.first_card = left.top, left.first_card
+end
+
+-- As long as an app may take to size a tree it never showed.
+local REVEALS_FOR = 1
+
+-- Whoever goes to a chat finds it unfolded there, in a tree drawn before the app shows it. from: the terminal left, or nil.
+function shared.arrive(from, terminal)
+  ready.go(shared.looks, shared.store.ready, from, terminal.block)
+  ready.mark(shared.store.ready, shared.terminals)
+  note_changes(shared.terminals)
   if rows.group(terminal) ~= "shell" then shared.toggled[rows.state_key(terminal.project, rows.group(terminal))] = nil end
-  local window = window_with(terminal.block)
-  local tree = window and trees[window.sidebar]
-  if tree then tree.opened = nil end
+  looks_different()
+  local tree = tree_beside(terminal.block)
+  if not tree then return end
+  take_after(tree, from and tree_beside(from), terminal.project)
+  tree.reveals, tree.reveals_until = terminal.block, rex.time.now() + REVEALS_FOR
+  redraw_if_changed(tree)
 end
 
 local function go_to(tree, terminal)
-  arrives_at(terminal)
   actions.go_to(shared, window_of(tree.id), terminal)
 end
 
@@ -336,10 +373,7 @@ local ON_FOOT = {
   nothing = nothing,
   fold = function(_, key) shared.toggled[key] = not shared.toggled[key] end,
   open = function(tree, url) actions.open_url(window_of(tree.id), url) end,
-  review = function(tree, place)
-    arrives_at(place.chat)
-    actions.open_review(shared, window_of(tree.id), place.chat, place.folder)
-  end,
+  review = function(tree, place) actions.open_review(shared, window_of(tree.id), place.chat, place.folder) end,
   open_server = function(tree, server) actions.open_server(shared, window_of(tree.id), server.terminal, server.port) end,
   reviews = function(tree, _, y)
     local pull_requests = foot.to_look_at(shared.shelves.told)
@@ -365,6 +399,20 @@ local function open_menu(tree, line, y)
     items[tonumber(answer)][2]()
     looks_different()
   end)
+end
+
+-- Of the first of its rows in view; nil when it has none, as in a folded project.
+local function line_with(tree, terminal)
+  for y = 1, tree.height do
+    local row = tree.lines and tree.lines[y] and tree.lines[y].row
+    if row and row.terminal and row.terminal.block == terminal.block then return y end
+  end
+  return nil
+end
+
+-- By key: beside its row, as a click there opens it.
+local function open_menu_of(tree, terminal)
+  open_menu(tree, { row = { kind = "chat", terminal = terminal } }, line_with(tree, terminal) or math.floor(tree.height / 3))
 end
 
 -- As it is now: what was read may be older.
@@ -400,10 +448,7 @@ local function show_or_hide_panel()
 end
 
 local function search_in(window)
-  actions.search(shared, window, function(terminal)
-    arrives_at(terminal)
-    actions.go_to(shared, window, terminal)
-  end)
+  actions.search(shared, window, function(terminal) actions.go_to(shared, window, terminal) end)
 end
 
 local ON_BUTTON = {
@@ -419,10 +464,7 @@ local ON_BUTTON = {
   menu = open_menu,
   reviewed = function(_, line) ready.dismiss(shared.store.ready, line.row.terminal.block) changed() end,
   open_pull_request = function(tree, line) actions.open_pull_request(shared, window_of(tree.id), line.row.terminal) end,
-  review = function(tree, line)
-    arrives_at(line.row.terminal)
-    actions.open_review(shared, window_of(tree.id), line.row.terminal)
-  end,
+  review = function(tree, line) actions.open_review(shared, window_of(tree.id), line.row.terminal) end,
   open_ports = function(tree, line, y) actions.open_ports(shared, window_of(tree.id), line.row.terminal, bounds_at(tree, y)) end,
 }
 
@@ -469,8 +511,15 @@ local function press(tree, x, y)
   tree.pressed = line and { line = line }
 end
 
+local function carry(tree, row)
+  tree.carries = row ~= nil
+  pane.carry(tree.id, row and draw.label(row, tree.width, { git_of = function(terminal) return git.of(shared.git, terminal) end }))
+end
+
 local function drag(tree, y)
   tree.drop_on = drop_target(tree, y)
+  local row = tree.pressed and tree.pressed.line.row
+  if row and MOVE[row.kind] and not tree.carries then carry(tree, row) end
 end
 
 -- A hand moves a little as it clicks, and a row has two lines.
@@ -483,9 +532,11 @@ end
 local function release(tree, x, y)
   local pressed, target = tree.pressed, drop_target(tree, y)
   tree.pressed, tree.drop_on = nil, nil
+  if tree.carries then carry(tree, nil) end
   if not pressed then return end
   if target then
     MOVE[pressed.line.row.kind](pressed.line.row, target)
+    give_focus_back(tree)
     changed()
   elseif is_same(pressed.line.row, line_at(tree, y)) then click(tree, pressed.line, x, y) end
 end
@@ -494,6 +545,7 @@ local WHEEL_LINES = 3
 
 -- way: 1 down, -1 up. The inbox goes a card at a time.
 local function scroll(tree, y, way)
+  tree.reveals = nil
   if y >= tree.inbox.from and y <= tree.inbox.to then tree.first_card = tree.first_card + way
   else tree.top = math.max(1, tree.top + way * WHEEL_LINES) end
 end
@@ -501,17 +553,16 @@ end
 -- The app may give the focus of a click that led to another session to the tree there, which is under the pointer by then.
 local SAME_PRESS_WITHIN = 0.3
 
-local function click_that_gave_focus(tree, x, y, pressed_at)
+local function press_that_gave_focus(tree, x, y, pressed_at)
   if is_on_edge(tree, x) then press_edge(tree, pressed_at) end
   local line = x < tree.width and line_at(tree, y)
   if not line or math.abs(pressed_at - shared.pressed_at) < SAME_PRESS_WITHIN then return give_focus_back(tree) end
-  shared.pressed_at = pressed_at
-  click(tree, line, x, y)
+  shared.pressed_at, tree.pressed = pressed_at, { line = line }
 end
 
 local ON_REPORT = {
   ready = wake,
-  click = click_that_gave_focus,
+  focus = press_that_gave_focus,
   left = give_focus_back,
   press = press,
   drag = function(tree, _, y) drag(tree, y) end,
@@ -528,9 +579,19 @@ local ON_REPORT = {
 -- folds when they would leave the tree no room.
 local LEAST_ROOM = 8
 
+local function scroll_into_view(tree, lines, room)
+  local first, last
+  for i, line in ipairs(lines) do
+    local terminal = line.row and line.row.terminal
+    if terminal and terminal.block == tree.reveals then first, last = first or i, i end
+  end
+  if first then tree.top = math.max(last - room + 1, math.min(tree.top, first)) end
+end
+
 -- Lines that stay above, those that scroll in the room left, and lines that stay below.
 local function stacked(tree, above, lines, below)
   local room = tree.height - #above - #below
+  if tree.reveals and rex.time.now() < tree.reveals_until then scroll_into_view(tree, lines, room) end
   tree.top = math.max(1, math.min(tree.top, #lines - room + 1))
   for i = 0, room - 1 do above[#above + 1] = lines[tree.top + i] or { spans = {} } end
   for _, line in ipairs(below) do above[#above + 1] = line end
@@ -586,7 +647,7 @@ local function show_tips(tree)
   pane.set_tips(tree.id, tips)
 end
 
-local function redraw_if_changed(tree)
+function redraw_if_changed(tree)
   local now = rex.time.now()
   if not tree.ready or tree.width == 0 or to_draw_from(tree, now) == tree.drawn_from then return end
   tree.lines = (tree.panel and panel_lines or tree_lines)(tree, {
@@ -632,8 +693,7 @@ local Keeper = rex.block_type{ name = names.KEEPER, title = "Tree" }
 -- The app of the key goes there itself, so only what is known of it changes here.
 local function gone_to(args, terminal)
   if not terminal then return {} end
-  ready.go(shared.looks, shared.store.ready, in_focus(args.focused), terminal.block)
-  arrives_at(terminal)
+  shared.arrive(args.focused and in_focus(args.focused), terminal)
   changed()
   return { terminal = terminal }
 end
@@ -691,7 +751,7 @@ local ON_FOCUSED = {
   issues = function(window, terminal) linear.open(shared, window, terminal) end,
   issue_beside = function(_, terminal) linear.open_beside(terminal) end,
   prefix_keys = function(window, terminal) prefix.open(shared, window, terminal) end,
-  menu = function(window, terminal) open_menu(trees[window.sidebar], { row = { kind = "chat", terminal = terminal } }, 1) end,
+  menu = function(window, terminal) open_menu_of(trees[window.sidebar], terminal) end,
 }
 
 Keeper.methods = {
@@ -751,6 +811,7 @@ rex.on("terminal.size_changed", function(_, event)
   local tree = trees[event.block_id]
   if not tree then return end
   measure(tree, event)
+  redraw_if_changed(tree)
   changed()
 end)
 for _, event in ipairs({ "session_view_changed", "session_created", "session_destroyed", "session_label_changed" }) do

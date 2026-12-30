@@ -25,6 +25,9 @@ has_no_card "$uber" "$ROW" || fail "the row the mouse left is still lit"
 heading=$(line_of Connect) plus=$'\xee\xa9\xa0'
 over "$heading" "$(column_of "$heading" "$plus")"
 until_true has_card "$heading" "$BUTTON" || fail "a button under the mouse is not lit"
+# An icon is wider than its cell, to the right. A cell is 8 points wide here.
+around_icon() { awk -v cell="$(($1 * 8))" '$1 == "button" && $2 > cell - 16 && $4 > cell + 8 { found = 1 } END { exit !found }' "$lab/cards $(block "$connect" tree)"; }
+around_icon "$(column_of "$heading" "$plus")" || fail "a lit button is not centred on its icon: $(cat "$lab/cards "*)"
 over 1 "$(column_of 1 $'\xee\xa9\xad')"
 until_true shows "Go to a chat  ⌘P" || fail "a button at the top does not say what it does, and its key"
 over 1 "$(column_of 1 $'\xf3\xb0\x98\xb3')"
@@ -45,12 +48,14 @@ says() { screen | head -2 | grep -qF -- "$1"; }
 rests_on() { over "$1" "$2"; until_true says "$3" || fail "resting on line $1, column $2 does not say: $3"; }
 in_focus() { here session inspect "$connect" --json | jq -r '.active_window_id as $w | .windows[] | select(.window_id == $w) | .focused_block_id'; }
 focus_before=$(in_focus)
-row=$(line_of "A title far too long"); rows_before=$(screen | sed 1,2d)
+# Without what moves by itself: the dots of a chat that waits, and its minutes.
+rows_below() { screen | sed 1,2d | perl -CSD -pe 's/[\x{2800}-\x{28ff}]//g; s/<?1m//; s/\s+$/\n/'; }
+row=$(line_of "A title far too long"); rows_before=$(rows_below)
 over "$row" 12
 ! says "it goes on to a second line" || fail "a tip shows before the mouse rests"
 until_true says "it goes on to a second line" || fail "a title that is cut is not told in full: $(screen | head -2)"
 has_card "$row" "$ROW" || fail "the row with a tip is not lit"
-[ "$(screen | sed 1,2d | sed 's/<1m\|1m//')" = "$(sed 's/<1m\|1m//' <<<"$rows_before")" ] || fail "a tip moved the rows below it"
+[ "$(rows_below)" = "$rows_before" ] || fail "a tip moved the rows below it"
 rests_on "$((row + 1))" "$(column_of "$((row + 1))" "●")" "+1 −0"
 ! says "second line" || fail "a tip stays on the second line"
 rests_on "$((row + 1))" "$(column_of "$((row + 1))" $'\xee\xa9\xa4')" "#1 open"

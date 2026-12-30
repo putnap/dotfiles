@@ -345,6 +345,15 @@ function M.tips(lines, width)
   return tips
 end
 
+local LABEL_WIDTH = 32
+
+-- A dragged chat's name, of its row.
+function M.label(row, width, context)
+  local title = row.terminal and look.chat_title(row.terminal, context) or row.chat.title
+  local text = " " .. look.fit(title, math.min(LABEL_WIDTH, look.room(width)) - 2) .. " "
+  return { width = rex.text.width(text), text = painted(text, COLORS.text) }
+end
+
 -- The lines in view, for every row of the pane, each as pane.pl takes it: { its row's first line, or "" when a click there
 -- does nothing, 1 when lit, the cells before its card, its picture, the line, then for each button its first and last cell and it under
 -- the mouse }.

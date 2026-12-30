@@ -22,7 +22,7 @@ def check(right, problem):
 
 picture, placed = told(first)
 check("\x1b[2;1H" in first and placed[0]["c"] == "40" and placed[0]["r"] == "4", "the card does not start in line 2 and end in line 5: " + first[-80:])
-check(placed[0]["z"] == "-1", "the card is not behind the text")
+check(int(placed[0]["z"]) < 0, "the card is not behind the text")
 width, height = int(picture[0]["s"]), int(picture[0]["v"])
 check((width, height) == (640, 160), f"the picture is {width} by {height}, not two pixels a point")
 pixels = zlib.decompress(base64.b64decode(picture[1]))

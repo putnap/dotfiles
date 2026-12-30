@@ -40,7 +40,12 @@ function M.set_tips(block, tips)
   write(block, "tips " .. table.concat(tips, "\30"))
 end
 
--- on_report(block, what, x, y, pressed_at). what: ready, click (the one that gave it focus, the mouse pressed at
+-- label: what goes along with the mouse while a chat is dragged (draw.label); nil once it was let go.
+function M.carry(block, label)
+  write(block, "carry " .. (label and label.width .. "\31" .. label.text or ""))
+end
+
+-- on_report(block, what, x, y, pressed_at). what: ready, focus (the press that gave it focus, the mouse pressed at
 -- pressed_at; x is 1 of a ready one that can show tips), left (it has no use for the focus any more), press, drag, release, menu (the right button), up or down.
 function M.listen(on_report)
   rex.on("terminal.program_status_changed", function(_, event)

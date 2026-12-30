@@ -67,6 +67,23 @@ click "$(line_of "Chat orders")"
 until_true one_started Connect || fail "a click did not bring the chat back"
 until_true runs "$(started_in Connect)" "started with: --resume orders --permission-mode plan" || fail "the chat did not come back in its mode"
 
+# Claude asks about the folder first: until it is answered the chat is still listed as ended, and more clicks start no other.
+asking=$(new_session Connect --shell none -c "$lab/pickitoo" -- "$lab/bin/claude" --resume asking)
+printf '{"type":"user"}\n' > "$transcripts/asking.jsonl"
+until_true shows "Chat asking" || fail "the chat is not listed"
+sleep 3; mv "$lab/bin/claude" "$lab/bin/claude-known"
+printf '#!/bin/sh\necho Trust this folder?\nexec sleep 600\n' > "$lab/bin/claude"; chmod +x "$lab/bin/claude"
+end_chat "$asking"
+known=$(ids_in Connect)
+until_true shows Ended || fail "the chat did not end"
+back() { shows "Chat asking" || { click "$(line_of Ended)"; sleep 1; shows "Chat asking"; }; }
+until_true back || fail "the chat is not listed as ended"
+mouse from="$(line_of "Chat asking")" to="$(line_of "Chat asking")" twice=1
+until_true one_started Connect || fail "a click did not start the chat"
+sleep 1.5; click "$(line_of "Chat asking")"; sleep 1.5
+[ "$(started_in Connect | wc -l)" -eq 1 ] || fail "three clicks brought one chat back $(started_in Connect | wc -l) times"
+mv "$lab/bin/claude-known" "$lab/bin/claude"
+
 end_chat "$lead"
 main_ended() { has_card "$(line_of Garden)" mark:ended; }
 until_true main_ended || fail "the project does not show that its main chat ended"

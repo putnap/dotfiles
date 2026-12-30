@@ -35,5 +35,5 @@ grep -E '	ctrl\+h	' "$lab/offered" | cut -f1 > "$lab/picks"
 here do -s "$connect" all_keys >/dev/null || fail "the key picked failed"
 [ "$(focused)" = "$left" ] || fail "enter on ctrl+h did not go to the pane on the left"
 # What is bound is what is listed.
-here keymap | grep -qE '^ctrl\+h ' || fail "ctrl+h is not bound"
+here keymap | grep -E '^ctrl\+h ' >/dev/null || fail "ctrl+h is not bound"
 echo ok

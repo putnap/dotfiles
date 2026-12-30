@@ -76,7 +76,18 @@ function M.ended(store, running)
   return ended
 end
 
+-- It keeps its place, unless it becomes part of another.
+local function rename_in(projects, old, new)
+  local names, has_new = {}, false
+  for _, name in ipairs(projects) do has_new = has_new or name == new end
+  for _, name in ipairs(projects) do
+    if name ~= old then names[#names + 1] = name elseif not has_new then names[#names + 1] = new end
+  end
+  return names
+end
+
 function M.rename_project(store, old, new)
+  store.projects = rename_in(store.projects, old, new)
   store.main[new], store.main[old] = store.main[old], nil
   for _, chat in pairs(store.chats) do
     if chat.project == old then chat.project = new end

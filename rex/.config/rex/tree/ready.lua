@@ -21,7 +21,15 @@ local function next_entry(entry, terminal, was_working, pull_request)
   return entry
 end
 
--- Sets each chat's state to done or idle by what is kept in ready. pull_request_of(terminal): its state, or "".
+-- Sets each chat's state to done or idle by what is kept in ready.
+function M.mark(ready, terminals)
+  for _, terminal in ipairs(terminals) do
+    local kept, state = ready[terminal.block], terminal.state
+    if kept and (state == "done" or state == "idle") then terminal.state = kept.ready and "done" or "idle" end
+  end
+end
+
+-- Answers what is kept from now on, each chat marked by it. pull_request_of(terminal): its state, or "".
 function M.follow(looks, ready, terminals, pull_request_of)
   local kept, working = {}, {}
   for _, terminal in ipairs(terminals) do
@@ -32,8 +40,8 @@ function M.follow(looks, ready, terminals, pull_request_of)
     elseif state == "working" or state == "done" or state == "idle" then
       kept[block] = next_entry(ready[block], terminal, looks.working[block], pull_request_of(terminal))
     end
-    if kept[block] and (state == "done" or state == "idle") then terminal.state = kept[block].ready and "done" or "idle" end
   end
+  M.mark(kept, terminals)
   looks.working = working
   return kept
 end

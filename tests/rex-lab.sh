@@ -104,7 +104,10 @@ mouse("release", rex.args.to, button)
 LUA
 
 # What macOS says of the mouse. mouse_at COLUMN LINE SECONDS: where it is, and how long ago it was pressed.
+# drags_to COLUMN LINE: where it goes next, held until let_go.
 mouse_at() { echo "$@" > "$lab/mouse"; }
+drags_to() { echo "$@" >> "$lab/mouse"; touch "$lab/held"; }
+let_go() { rm "$lab/held"; }
 # shown BLOCK COLUMNS ROWS [CELL_WIDTH]: as an app that draws it tells its size.
 shown() { here block call resize "{\"columns\":$2,\"rows\":$3,\"cell_width_px\":${4:-8},\"cell_height_px\":20}" -b "$1" >/dev/null; }
 
@@ -154,7 +157,7 @@ mkdir -p "$lab/found"
 printf '#!/bin/sh\necho "%s/found/.git"\n' "$lab" > "$lab/bin/find"
 printf '#!/bin/sh\necho "$*" >> "%s/opened"\n' "$lab" > "$lab/bin/open"
 # It tells where the mouse is, or shows a notification.
-printf '#!/bin/sh\nif [ "$1" = -l ]; then cat "%s/mouse"; else printf "%%s\\n" "$*" >> "%s/notified"; fi\n' "$lab" "$lab" > "$lab/bin/osascript"
+printf '#!/bin/sh\nif [ "$1" = -l ]; then cat "%s/mouse"; while [ -e "%s/held" ]; do sleep 0.05; done; else printf "%%s\\n" "$*" >> "%s/notified"; fi\n' "$lab" "$lab" "$lab" > "$lab/bin/osascript"
 # A program of its own: Rex names one by its file.
 echo 'int pause(void); int main(void) { return pause(); }' | cc -w -x c -o "$lab/bin/hunk" -
 # Claude: it says how it was started and how it is brought back (OSC 7577), then does what is typed: "state STATE", or

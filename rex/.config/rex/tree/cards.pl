@@ -11,12 +11,16 @@ use POSIX qw(floor ceil);
 # For a sharp edge on a Retina screen.
 my $PIXELS = 2;
 my $COLOR = "\xcd\xd6\xf4";
-# opacity: of 255, by eye beside herdr's: Rex shows them fainter than they are.
+# opacity: of 255, by eye beside herdr's: Rex shows them fainter than they are. The name of a dragged chat lies on a
+# card of its own (z), which hides what is under it.
 my %LOOK = (
   selected => { opacity => 0x30, radius => 6 },
   hovered => { opacity => 0x24, radius => 6 },
   button => { opacity => 0x48, radius => 4 },
+  label_edge => { opacity => 0xff, radius => 6, color => "\x58\x5b\x70", z => -2 },
+  label => { opacity => 0xff, radius => 5, color => "\x18\x18\x25", z => -1 },
 );
+my $UNDER_LABEL = -3;
 # A mark is drawn in a field of 24 by 20, in dots { x, y, radius }, rings { x, y, radius, thickness } and strokes
 # { from x, from y, to x, to y, thickness }.
 my @RESTING = map { [$_, 12, 1.1] } 2, 6, 10, 14, 18, 22;
@@ -65,8 +69,9 @@ sub place {
   my $sent = $pictures{"@shape"} ? '' : send_picture(@shape);
   my $number = ++$placements;
   $placed{$name} = [$pictures{"@shape"}, $number];
+  my $z = $LOOK{$kind} && $LOOK{$kind}{z} || $UNDER_LABEL;
   # Below the text (z), and the cursor stays (C).
-  return $sent . "\e[" . ($row + 1) . ';' . ($column + 1) . 'H' . graphics("a=p,i=$pictures{\"@shape\"},p=$number,c=$across,r=$down,z=-1,C=1");
+  return $sent . "\e[" . ($row + 1) . ';' . ($column + 1) . 'H' . graphics("a=p,i=$pictures{\"@shape\"},p=$number,c=$across,r=$down,z=$z,C=1");
 }
 
 sub send_picture {
@@ -92,13 +97,13 @@ sub graphics {
 sub pixels {
   my ($look, $width, $height, $left, $top, $right, $bottom) = @_;
   my $clear = "\0" x 4;
-  my $radius = $look->{radius} * $PIXELS;
+  my ($color, $radius) = ($look->{color} || $COLOR, $look->{radius} * $PIXELS);
   my %line_at;
   my $pixels = '';
   for my $y (0 .. $height - 1) {
     if ($y < $top || $y >= $bottom) { $pixels .= $clear x $width; next }
     my $depth = min($y - $top, $bottom - 1 - $y, $radius);
-    $line_at{$depth} ||= $clear x $left . card_line($look->{opacity}, $radius, $depth, $right - $left) . $clear x ($width - $right);
+    $line_at{$depth} ||= $clear x $left . card_line($color, $look->{opacity}, $radius, $depth, $right - $left) . $clear x ($width - $right);
     $pixels .= $line_at{$depth};
   }
   return $pixels;
@@ -106,9 +111,9 @@ sub pixels {
 
 # A line of the card, so deep below its nearest edge.
 sub card_line {
-  my ($opacity, $radius, $depth, $length) = @_;
-  my @corner = map { $COLOR . chr(floor($opacity * covered($radius, $_, $depth))) } 0 .. $radius - 1;
-  return join('', @corner) . ($COLOR . chr $opacity) x ($length - 2 * $radius) . join('', reverse @corner);
+  my ($color, $opacity, $radius, $depth, $length) = @_;
+  my @corner = map { $color . chr(floor($opacity * covered($radius, $_, $depth))) } 0 .. $radius - 1;
+  return join('', @corner) . ($color . chr $opacity) x ($length - 2 * $radius) . join('', reverse @corner);
 }
 
 # How much of a corner's pixel the card covers, 0 to 1.

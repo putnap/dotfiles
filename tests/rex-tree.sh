@@ -116,6 +116,30 @@ open_project Connect
 moved_back() { [ "$(line_of "Wolt live orders")" -lt "$(line_of Dotfiles)" ]; }
 until_true moved_back || fail "the tree does not list the chat under its old project again"
 [ "$(tabs "$wolt")" = 2 ] || fail "the chat lost a tab on the way"
+# From a tree out of focus Rex tells nothing of the drag, so macOS does: the project under the mouse is lit until it is let go.
+# drag_unheard TEXT COLUMN LINE
+drag_unheard() { leave; sleep 1.2; mouse_at 4 "$(line_of "$1")" 0.1; drags_to "$2" "$3"; mouse unfocused=unheard; }
+drag_unheard "Wolt live orders" 6 "$(line_of Dotfiles)"
+until_true has_card "$(line_of Dotfiles)" selected || fail "the project a chat is dragged over is not lit"
+is_in "$wolt" Connect || fail "a chat moved before it was let go"
+# Its name goes along, a line below the mouse, on a card of its own.
+below_mouse=$(($(line_of Dotfiles) + 1))
+carries() { screen | sed -n "${below_mouse}p" | grep -qF "Wolt live orders" && has_card "$below_mouse" label; }
+until_true carries || fail "the name of the dragged chat is not beside the mouse"
+let_go
+until_true eval '! has_card "$below_mouse" label' || fail "the name of the dragged chat stayed once it was let go"
+until_true is_in "$wolt" Dotfiles || fail "a chat dragged from a tree out of focus did not move"
+until_true chat_has_focus || fail "the tree kept the focus after a drag"
+open_project Dotfiles
+drag "$(line_of "Wolt live orders")" "$(line_of "Connect")"
+until_true is_in "$wolt" Connect || fail "the chat did not move back once more"
+open_project Connect
+until_true shows "Wolt live orders" || fail "the tree lost the chat"
+drag_unheard "Wolt live orders" 60 "$(line_of Dotfiles)"; sleep 0.5
+! has_card "$(($(line_of Dotfiles) + 1))" label || fail "the name of the dragged chat shows with the mouse beside the tree"
+let_go
+until_true chat_has_focus || fail "the tree kept the focus after a drag out of it"
+sleep 0.5; is_in "$wolt" Connect || fail "a chat let go beside the tree moved"
 # One on another machine too: Rex ends a remote program whose tab is handed to another session.
 runs_on_devbox() { devbox block capture -b "$1" >/dev/null 2>&1; }
 remote=$(for id in $(devbox session list --json | jq -r '.sessions[].session_id'); do devbox block list -s "$id" --json | jq -r '.blocks[].block_id'; done | sort | tr '\n' ' ')

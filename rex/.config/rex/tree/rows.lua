@@ -116,6 +116,20 @@ local function sort_into(projects, found)
   end
 end
 
+-- The projects' names in the order they are known in, new ones last. Rex lists sessions by age, so without this a chat
+-- that moved would take its project's place along.
+function M.in_order(known, sessions)
+  local is_there, names = {}, {}
+  for _, session in ipairs(sessions) do is_there[session.project] = session.project ~= M.NO_PROJECT end
+  local function add(name)
+    if is_there[name] then names[#names + 1] = name end
+    is_there[name] = false
+  end
+  for _, name in ipairs(known) do add(name) end
+  for _, session in ipairs(sessions) do add(session.project) end
+  return names
+end
+
 -- Sessions of the same name are one project; those of none come last.
 local function projects_of(found)
   local projects, by_name = {}, {}
@@ -124,16 +138,14 @@ local function projects_of(found)
     return by_name[name]
   end
   local loose = add(M.NO_PROJECT)
-  for _, session in ipairs(found.sessions) do
-    if not by_name[session.project] then projects[#projects + 1] = add(session.project) end
-  end
+  for _, name in ipairs(found.projects) do projects[#projects + 1] = add(name) end
   projects[#projects + 1] = loose
   sort_into(by_name, found)
   for _, project in ipairs(projects) do M.newest_first(project.others, found.changed_at) end
   return projects
 end
 
--- found: { sessions, terminals, ended = chats, main = { project = block }, changed_at(terminal) }.
+-- found: { projects = names (in_order), terminals, ended = chats, main = { project = block }, changed_at(terminal) }.
 -- view: { here = the terminal in focus, open = the project unfolded, toggled = the headings folded, or unfolded, against
 -- their default, nothing_folded }.
 function M.build(found, view)

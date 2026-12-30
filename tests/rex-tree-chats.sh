@@ -65,6 +65,8 @@ until_true brought "$lead" "Chat lead" || fail "a click on the project did not g
 press_well "$orders" pin
 until_true inbox_has "Chat orders" || fail "a pinned chat is not in the inbox"
 press_well "$orders" menu
+menu_top() { here session inspect "$orders" --json | jq --arg popup "$(from "$orders" popup)" '.windows[].layers[] | select(any(.blocks[]; .block_id == $popup)) | .bounds[1] > 0.05'; }
+[ "$(menu_top)" = true ] || fail "the menu opened by key is not beside its chat's row"
 from "$orders" choose Unpin
 until_true inbox_lacks "Chat orders" || fail "an unpinned chat stayed in the inbox"
 

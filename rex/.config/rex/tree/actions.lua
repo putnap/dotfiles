@@ -4,7 +4,6 @@ local names = require("tree.names")
 local windows = require("tree.windows")
 local rows = require("tree.rows")
 local chats = require("tree.chats")
-local ready = require("tree.ready")
 local git = require("tree.git")
 local work = require("tree.work")
 local look = require("tree.look")
@@ -32,7 +31,7 @@ end
 
 function M.go_to(shared, window, terminal)
   local from = window and shared.last_focused[window.id]
-  ready.go(shared.looks, shared.store.ready, from, terminal.block)
+  shared.arrive(from, terminal)
   M.focus(terminal)
   if window and window.session ~= terminal.session then
     M.ask_app(window, "session.select", { session_id = terminal.session, window_id = terminal.window })
@@ -229,13 +228,32 @@ function M.pin_or_unpin(shared, block)
   shared.store.pins[block] = not shared.store.pins[block] or nil
 end
 
+local STARTING = "starting"
+
 -- What is known of it goes over to its new terminal once Claude runs there (chats.lua). One that ended before its first
 -- message has nothing to go on from, so it starts anew.
-function M.resume(shared, window, chat)
+local function bring_back(shared, window, chat)
   local machine, is_empty = machine_named(shared, chat.machine) or {}, work.is_empty(shared, chat)
   local command = is_empty and { "claude" } or work.command_of(shared, chat)
   local block = start(shared, window, chat.project, { host = machine.host, cwd = chat.folder, command = command })
   if is_empty and block then chats.rename_block(shared.store, chat.block, block) end
+  return block
+end
+
+-- Also one that is too new to have been read.
+local function is_open(block)
+  return names.ask(block, "size").columns ~= nil
+end
+
+-- It is listed as ended until Claude runs, which takes a while on another machine, or an answer when Claude asks about the
+-- folder: another click goes to the terminal it is coming back in.
+function M.resume(shared, window, chat)
+  local coming_back = shared.coming_back[chat.block]
+  local terminal = shared.terminal_named(coming_back)
+  if terminal then return M.go_to(shared, window, terminal) end
+  if coming_back == STARTING or coming_back and is_open(coming_back) then return end
+  shared.coming_back[chat.block] = STARTING
+  shared.coming_back[chat.block] = bring_back(shared, window, chat)
 end
 
 -- url_of() answers nil without one, which is told only once GitHub was asked anew.
