@@ -24,6 +24,8 @@ FORCE_AUTOUPDATE_PLUGINS = "1"
 CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"
 # The dev box's clock is UTC; this keeps an agent's times the same on every machine.
 TZ = "Europe/Vilnius"
+# Claude knows by name which terminals show pictures, and Rex is not among them (rex/.config/rex/answers).
+CLAUDE_CODE_FORCE_TERMINAL_IMAGES = "1"
 
 [statusLine]
 type = "command"

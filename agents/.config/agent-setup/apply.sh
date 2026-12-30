@@ -190,4 +190,6 @@ if [[ $integrations == true ]] && command -v claude >/dev/null; then
 fi
 write "$state" "$scratch/owned"
 [[ $count == 0 ]] || echo "Rollback manifest: $backup/manifest.json"
+# Last, as a failed download fails the run, and the next one tries again.
+if [[ $integrations == true && $apply == true ]]; then bash "$repo/rex/.config/rex/answers/draw/setup.sh"; fi
 if [[ $apply == true ]]; then echo 'Applied.'; else echo 'Dry run only. Use --apply to write.'; fi

@@ -1,4 +1,4 @@
--- A file path clicked in a chat's reply (rex/.config/rex/open-paths) opens in the Neovim of the same tab and machine,
+-- A file path clicked in a chat's reply (rex/.config/rex/answers) opens in the Neovim of the same tab and machine,
 -- or in one that floats over the tab. The chat says only the id of a request: the path is in a file on its machine, which
 -- rex-to-nvim reads there (agents/.local/bin/rex-to-nvim).
 local names = require("tree.names")

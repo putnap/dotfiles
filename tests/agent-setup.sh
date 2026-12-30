@@ -72,11 +72,16 @@ elif [[ "$1 $2 $3" == 'plugin marketplace add' ]]; then
   jq --arg name "${4##*/}" '.[$name] = {}' "$plugins/known_marketplaces.json" > "$plugins/next" && mv "$plugins/next" "$plugins/known_marketplaces.json"
 fi
 MOCK
-chmod +x "$scratch/bin/claude"
+# What drawing in Claude's replies needs is neither downloaded nor run here: every check of it passes.
+export MERMAID_SHA256=$(sed -n 's/^MERMAID_SHA256=//p' "$repo/rex/.config/rex/answers/draw/setup.sh")
+printf '#!/bin/sh\n' > "$scratch/bin/curl"
+printf '#!/bin/sh\n[ "$1" != -c ] || echo "$MERMAID_SHA256"\n' > "$scratch/bin/python3"
+chmod +x "$scratch/bin/claude" "$scratch/bin/curl" "$scratch/bin/python3"
 : > "$TEST_CALLS"
 HOME=$plugin_home PATH=$scratch/bin:$PATH bash "$repo/agents/.config/agent-setup/apply.sh" --repo "$repo" --home "$plugin_home" --apply --integrations >/dev/null
 grep -qx 'claude plugin marketplace add karanb192/claude-code-mods' "$TEST_CALLS"
 grep -qx 'claude plugin install cache-tax@claude-code-mods --scope user' "$TEST_CALLS"
+[[ -e $plugin_home/.local/share/claude-answers/ready ]] || { echo 'drawing in replies was not set up' >&2; exit 1; }
 # A plugin removed by hand comes back without adding its known marketplace again.
 printf '{"plugins":{}}\n' > "$plugin_home/.claude/plugins/installed_plugins.json"
 : > "$TEST_CALLS"

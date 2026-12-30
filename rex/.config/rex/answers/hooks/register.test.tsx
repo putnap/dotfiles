@@ -17,8 +17,8 @@ async function reply($: any, on: any, text: string, block: string | undefined = 
     ran.push([...e.argv])
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
-  const ui = await $.ui.mount({ plugin: 'open-paths', surface: 'terminal', component: 'AssistantMessage', props: { text, isFirstOfReply: true } })
-  const drawn = await ui.find({ type: 'Markdown', key: 'reply' })
+  const ui = await $.ui.mount({ plugin: 'answers', surface: 'terminal', component: 'AssistantMessage', props: { text, isFirstOfReply: true } })
+  const drawn = await ui.find({ type: 'Markdown', key: 'text-0' })
   return { ui, ran, text: drawn?.props.text as string | undefined, links: drawn?.props.pressableLinks as string[] | undefined }
 }
 
@@ -35,7 +35,7 @@ test('paths become links, with their line and column', async ($, on) => {
 
 test('a click hands rex-to-nvim the path as one plain argument', async ($, on) => {
   const { ui, ran, links } = await reply($, on, 'See `src/it\'s | (a) "b".md:4`.')
-  await ui.press({ key: 'reply', link: { href: links![0]! } })
+  await ui.press({ key: 'text-0', link: { href: links![0]! } })
   expect(ran).toEqual([[`${HOME}/.local/bin/rex-to-nvim`, FILES[1]!, '4', '1']])
   await ui.unmount()
 })

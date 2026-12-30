@@ -1,0 +1,13 @@
+html { background: #1e1e2e; overflow: auto }
+body { margin: 0; color: #cdd6f4; font: 14px/1.5 -apple-system, sans-serif }
+#all { display: inline-block; box-sizing: border-box; padding: 16px 18px }
+h1, h2, h3, h4 { margin: 0 0 6px; line-height: 1.25 }
+h1 { font-size: 22px } h2 { font-size: 18px } h3 { font-size: 15px } h4 { font-size: 13px }
+p { margin: 0 0 8px }
+code { font: 12.5px ui-monospace, Menlo, monospace; background: #313244; border-radius: 5px; padding: 1px 5px }
+table { border-collapse: collapse }
+th { text-align: left; color: #a6adc8 }
+th, td { padding: 7px 12px; border-bottom: 1px solid #313244; vertical-align: top }
+.mermaid { margin: 0 }
+.mermaid .node rect { rx: 8px; ry: 8px }
+.mermaid .cluster rect { rx: 12px; ry: 12px }
