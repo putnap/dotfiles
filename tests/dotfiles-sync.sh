@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# scripts/dotfiles-sync.sh, which .zshrc starts with every new shell: a commit on GitHub arrives and is
-# applied, a second shell inside the wait does nothing, and a pull or apply that fails says so and is
-# tried again. Runs the real script and real git, with the home, "GitHub" and apply.sh in a scratch folder.
+# scripts/dotfiles-sync.sh, which .zshrc starts with every new shell: a commit on GitHub arrives, beside this
+# machine's own, and is applied, a second shell inside the wait does nothing, and a pull or apply that fails
+# says so and is tried again. Runs the real script and real git, with the home, "GitHub" and apply.sh in a scratch folder.
 set -euo pipefail
 script=$(cd "$(dirname "$0")/.." && pwd -P)/scripts/dotfiles-sync.sh
 scratch=$(mktemp -d /tmp/dotfiles-sync.XXXXXX)
@@ -63,12 +63,31 @@ for _ in $(seq 12); do sync & done; wait
 [ "$(grep -c step=pull "$state/log")" = 1 ] || fail "$(grep -c step=pull "$state/log") of 12 shells opened together pulled"
 [ ! -e "$state/turn" ] || fail "an old turn's folder was left behind"
 
-# History that parted from GitHub's is left alone and reported with git's own words.
-commit "$HOME/dotfiles" "local" 
-commit "$scratch/author" "fourth" && git -C "$scratch/author" push -q origin HEAD:main
+# Beside a commit of this machine's own, GitHub's is merged in, and an uncommitted change stays.
+here=$HOME/dotfiles notes=agents/.config/agent-setup/apply.sh.notes
+git config --global user.name test && git config --global user.email test@example.com
+write() { echo "$2" > "$1/shared" && git -C "$1" add shared && commit "$1" "$3"; }
+git -C "$here" add "$notes" && commit "$here" "local"; echo unsaved >> "$here/$notes"
+write "$scratch/author" theirs "fourth" && git -C "$scratch/author" push -q origin HEAD:main
 wait_out; sync
-[ "$(git -C "$HOME/dotfiles" log -1 --format=%s)" = local ] || fail "a parted history was changed"
-grep -q 'pull failed' "$state/notice" && grep -qi 'fast-forward' "$state/log" || fail "a failed pull was not reported"
-[ "$(applies)" = 3 ] || fail "a failed pull still applied"
+has() { git -C "$here" log --format=%s | grep -x "$1" >/dev/null; }
+has local && has fourth || fail "GitHub's commit was not merged with this machine's own"
+[ "$(applies)" = 4 ] || fail "what was merged was not applied"
+grep -q unsaved "$here/$notes" || fail "a merge lost an uncommitted change"
+rm "$state/notice"
 
-echo "ok: dotfiles-sync pulls, applies, waits between runs and reports failures"
+# A merge that conflicts is undone and reported.
+write "$here" ours "local too"; before=$(git -C "$here" rev-parse HEAD)
+write "$scratch/author" "theirs again" "fifth" && git -C "$scratch/author" push -q origin HEAD:main
+wait_out; sync
+[ "$(git -C "$here" rev-parse HEAD)" = "$before" ] && [ "$(cat "$here/shared")" = ours ] || fail "a merge that conflicts was not undone"
+[ ! -e "$here/.git/MERGE_HEAD" ] && grep -q unsaved "$here/$notes" || fail "undoing a merge left something behind"
+grep -q 'pull failed' "$state/notice" && grep -q 'CONFLICT' "$state/log" || fail "a failed pull was not reported"
+[ "$(applies)" = 4 ] || fail "a failed pull still applied"
+
+# A merge of your own that is under way is left alone.
+git -C "$here" merge -q origin/main >/dev/null 2>&1 || true
+wait_out; sync
+[ -e "$here/.git/MERGE_HEAD" ] && grep -q 'merge is under way' "$state/log" || fail "a merge under way was undone"
+
+echo "ok: dotfiles-sync pulls, merges, applies, waits between runs and reports failures"

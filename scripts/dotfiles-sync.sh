@@ -16,8 +16,7 @@ main() {
   take_turn || exit 0
   local before
   before=$(head_commit)
-  # --no-rebase: with pull.rebase set, a pull refuses any uncommitted change, even in a file it leaves alone.
-  must pull git -C "$REPO" pull --quiet --no-rebase --ff-only
+  must pull pull_or_undo
   mark_apply_pending_since "$before"
   apply_if_pending
 }
@@ -28,6 +27,18 @@ take_turn() {
   mkdir "$STATE/turn-$(($(date +%s) / 60 / MINUTES_BETWEEN_RUNS))" 2>/dev/null || return 1
   find "$STATE" -maxdepth 1 -name 'turn*' -mmin +"$MINUTES_BETWEEN_RUNS" -exec rmdir {} \; 2>/dev/null
   return 0
+}
+
+# Beside commits of this machine's own, GitHub's are merged in. A merge that conflicts is undone: these files are in use.
+# --no-rebase: with pull.rebase set, a pull refuses any uncommitted change, even in a file it leaves alone.
+pull_or_undo() {
+  if git -C "$REPO" rev-parse --quiet --verify MERGE_HEAD >/dev/null; then
+    echo "A merge is under way in $REPO."
+    return 1
+  fi
+  git -C "$REPO" pull --quiet --no-rebase --ff --no-edit && return
+  git -C "$REPO" merge --abort 2>/dev/null
+  return 1
 }
 
 head_commit() {
