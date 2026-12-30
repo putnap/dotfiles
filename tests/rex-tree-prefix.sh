@@ -52,7 +52,7 @@ until_true block "$connect" tree || fail "no tree"
 shown "$(block "$connect" tree)" 44 50
 terminal=$(focused)
 "$rex" -S "$REX_SERVER" do "$lab/app.lua" session="$connect" tree="$(block "$connect" tree)" told="$lab/told" --all \
-  actions="client.tab.next client.tab.goto client.tab.close pane.send_key pane.split session.close pane.close" > "$lab/app.log" 2>&1 &
+  actions="client.tab.next client.tab.goto client.tab.close pane.send_key session.close pane.close" > "$lab/app.log" 2>&1 &
 servers+=($!)
 owned() { [ "$(here block call size -b "$(block "$connect" tree)" | jq -r .owner)" != null ]; }
 until_true owned || fail "the stand-in for the app does not own the tree"
@@ -79,9 +79,14 @@ open_popup; type_in q; until_true no_popup || fail "a key without a use does not
 # Actions of the app, with what they are given, and one of init.lua's that asks the app in turn.
 does n "client.tab.next {} $terminal"
 does 3 "client.tab.goto {\"index\":3} $terminal"
-does '|' "pane.split {\"direction\":\"right\"} $terminal"
 does $'\x1c' "pane.send_key {\"key\":\"ctrl+\\\\\"} $terminal"
 does D "session.close {} nil"
+# One of init.lua's with what it is given.
+panes() { here block list -s "$connect" --json | jq '[.blocks[] | select(.label == "shell")] | length'; }
+panes_are() { [ "$(panes)" = "$1" ]; }
+open_popup; type_in '|'; until_true panes_are 2 || fail "| does not split the pane"
+here block close "$(focused)" >/dev/null; until_true panes_are 1 || fail "the new pane stayed"
+until_true is_focused "$terminal" || fail "the terminal does not get the focus back once the new pane is gone"
 # One of init.lua's that the tree does.
 pinned() { jq -e '.pins | length > 0' "$lab/state/rex-tree/"*.json; }
 open_popup; type_in m; until_true pinned || fail "m does not pin the chat"

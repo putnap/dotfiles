@@ -21,9 +21,22 @@ function M.fork_of(here)
   return { host = here.host, cwd = here.cwd, command = command }
 end
 
-function M.beside(ctx, here, terminal)
+local SPLITS = {
+  right = { direction = "horizontal", side = "after" }, left = { direction = "horizontal", side = "before" },
+  down = { direction = "vertical", side = "after" }, up = { direction = "vertical", side = "before" },
+}
+
+-- As Rex's own best fit: across the longer side.
+function M.best_split(here)
+  local size = call(rex.block(here.block):call("size", {}))
+  return size.columns * size.cell_width_px > size.rows * size.cell_height_px and "right" or "down"
+end
+
+-- where: right, left, down or up.
+function M.beside(ctx, here, terminal, where)
+  local split = SPLITS[where]
   local made = call(rex.session.new_split{
-    session_id = ctx.session_id, anchor_id = here.block, direction = "horizontal", side = "after", focus = true,
+    session_id = ctx.session_id, anchor_id = here.block, direction = split.direction, side = split.side, focus = true,
     layout = { block = { flavor = tree.SHELL, host = terminal.host, options = { cwd = terminal.cwd, command = terminal.command } } },
   })
   call(rex.session.disown_block{ session_id = ctx.session_id, block_ids = made.block_ids })

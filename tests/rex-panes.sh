@@ -132,5 +132,44 @@ through_neovim "$right" "here"
 here block close -s "$session" "$right" >/dev/null
 right=$(split "$left" right --host devbox -- "${nvim[@]}")
 through_neovim "$right" "on another machine"
+
+# A new pane is on the machine and in the folder of the one in focus, on the side asked for. Rex's own would be on this one.
+here block close -s "$session" "$right" >/dev/null
+mkdir "$lab/pickitoo"
+right=$(split "$left" right --host devbox -c "$lab/pickitoo" -- /bin/cat)
+place_of() { here block list -s "$session" --json | jq -r --arg block "$1" '.blocks[] | select(.block_id == $block) | .host'; }
+folder_of() { here block call process -b "$1" | jq -r .foreground.cwd; }
+until_true eval '[ "$(folder_of "$right")" = "$(cd "$lab/pickitoo" && pwd -P)" ]' || fail "the pane on the other machine is in $(folder_of "$right")"
+split_from() { focus "$right"; here do split direction="$1" -s "$session" >/dev/null || fail "splitting $1 failed"; made=$(focused); [ "$made" != "$right" ] || fail "the new pane did not get the focus"; }
+is_beside() { python3 -c 'import sys, json; (x, y), (left, top) = map(json.loads, sys.argv[2:]); sys.exit(not {"right": x > left, "left": x < left, "down": y > top, "up": y < top}[sys.argv[1]])' "$1" "$(start_of "$made")" "$(start_of "$right")"; }
+for direction in right left down up; do
+  split_from "$direction"
+  [ "$(place_of "$made")" = "$(place_of "$right")" ] || fail "a pane split $direction is not on the machine it was split from"
+  is_beside "$direction" || fail "a pane split $direction is not there"
+  until_true eval '[ "$(folder_of "$made")" = "$(folder_of "$right")" ]' || fail "a pane split $direction is in $(folder_of "$made")"
+  here block close -s "$session" "$made" >/dev/null
+done
+# After a cd too, of which the tree isn't told; a new tab alike.
+elsewhere=$(cd "$lab/xdg" && pwd -P); shell=$(split "$right" right --host devbox -c "$lab/pickitoo")
+is_in() { [ "$(folder_of "$1")" = "$2" ]; }
+until_true is_in "$shell" "$(folder_of "$right")" || fail "the shell on the other machine did not start"
+sleep 1; here block call write "$(jq -n --arg data "cd $elsewhere"$'\r' '{$data}')" -b "$shell" >/dev/null
+until_true is_in "$shell" "$elsewhere" || fail "the shell did not change its folder"
+focus "$shell"; here do split direction=right -s "$session" >/dev/null; made=$(focused)
+until_true is_in "$made" "$elsewhere" || fail "after a cd the new pane is in $(folder_of "$made")"
+here block close -s "$session" "$made" >/dev/null; focus "$shell"
+known=$(here block list -s "$session" --json | jq -r '.blocks[] | select(.label == "shell") | .block_id' | sort)
+here do new_tab -s "$session" >/dev/null
+made=$(comm -13 <(echo "$known") <(here block list -s "$session" --json | jq -r '.blocks[] | select(.label == "shell") | .block_id' | sort))
+until_true is_in "$made" "$elsewhere" || fail "after a cd the new tab is in $(folder_of "$made")"
+[ "$(place_of "$made")" = "$(place_of "$shell")" ] || fail "the new tab is on another machine"
+for block in "$made" "$shell"; do here block close -s "$session" "$block" >/dev/null; done
+wide_or_tall() { here block call resize "{\"columns\":$1,\"rows\":$2,\"cell_width_px\":8,\"cell_height_px\":20}" -b "$right" >/dev/null; }
+wide_or_tall 100 30; split_from auto; is_beside right || fail "a wide pane is not split into left and right"
+here block close -s "$session" "$made" >/dev/null
+wide_or_tall 60 40; split_from auto; is_beside down || fail "a tall pane is not split into top and bottom"
+# Every key for it, also those Rex has itself.
+if here keymap | grep -F "pane.split"; then fail "a key still splits as Rex does"; fi
+[ "$(here keymap | grep -cE ' split +\{"direction"')" = 13 ] || fail "not every key splits: $(here keymap | grep split)"
 if grep -q "callback failed" "$lab/here.log"; then fail "a handler raised an error"; fi
 echo ok

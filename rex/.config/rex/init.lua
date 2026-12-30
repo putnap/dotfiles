@@ -34,6 +34,15 @@ local function ask_tree(ctx, method, args)
   error("this session has no tree yet", 0)
 end
 
+-- The terminal in focus. The tree hears nothing of a plain cd, so the terminal itself is asked for its folder.
+local function this_terminal(ctx)
+  local here = ask_tree(ctx, "here", {})
+  local terminal = here.block and rex.block(here.block)
+  local running = terminal and (terminal:call("process", {}) or {}).foreground
+  here.cwd = running and running.cwd or here.cwd
+  return here
+end
+
 local function go_to(terminal)
   call(rex.session.focus_block{ session_id = terminal.session, block_id = terminal.block })
   rex.client.queue("session.select", { session_id = terminal.session, window_id = terminal.window })
@@ -144,8 +153,8 @@ local WITH_THIS_TERMINAL = {
   end },
   { "new_tab", "New tab here", function(ctx, here) open_tab(ctx, here, { host = here.host, cwd = here.cwd }) end },
   { "claude_in_tab", "Claude in a new tab here", function(ctx, here) open_tab(ctx, here, { host = here.host, cwd = here.cwd, command = { "claude" } }) end },
-  { "claude_beside", "Claude beside this pane", function(ctx, here) chat.beside(ctx, here, { host = here.host, cwd = here.cwd, command = { "claude" } }) end },
-  { "fork_beside", "Fork this chat beside it", function(ctx, here) chat.beside(ctx, here, chat.fork_of(here)) end },
+  { "claude_beside", "Claude beside this pane", function(ctx, here) chat.beside(ctx, here, { host = here.host, cwd = here.cwd, command = { "claude" } }, "right") end },
+  { "fork_beside", "Fork this chat beside it", function(ctx, here) chat.beside(ctx, here, chat.fork_of(here), "right") end },
   { "fork_in_tab", "Fork this chat into a tab", function(ctx, here) open_tab(ctx, here, chat.fork_of(here)) end },
   { "rename_chat", "Rename this Claude session…", function(_, here) chat.rename(here) end },
   { "chat_terminal", "The chat's terminal, and back", function(ctx, here)
@@ -158,8 +167,18 @@ local WITH_THIS_TERMINAL = {
   { "artifacts", "The agents' pages…", function(ctx) tools.artifacts(ctx) end },
 }
 for _, does in ipairs(WITH_THIS_TERMINAL) do
-  rex.action{ name = does[1], title = does[2], run = function(ctx) does[3](ctx, ask_tree(ctx, "here", {})) end }
+  rex.action{ name = does[1], title = does[2], run = function(ctx) does[3](ctx, this_terminal(ctx)) end }
 end
+
+-- Rex's own split starts on this Mac, whatever machine the pane beside it is on.
+rex.action{
+  name = "split", title = "New pane here", args = { direction = "string" },
+  run = function(ctx, given)
+    local here = this_terminal(ctx)
+    local where = given.direction == "auto" and chat.best_split(here) or given.direction
+    chat.beside(ctx, here, { host = here.host, cwd = here.cwd }, where)
+  end,
+}
 
 -- The app keeps its settings itself, so this is run once on each Mac. Balancing splits would undo
 -- the tree's width.
