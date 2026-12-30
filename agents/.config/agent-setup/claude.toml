@@ -45,3 +45,14 @@ autoWarm = "on"
 [voice]
 enabled = true
 mode = "hold"
+
+# The proxy also serves GPT, which /model lists only when named here.
+[[modelPicker.options]]
+model = "gpt-6.3-astra"
+label = "GPT Astra"
+description = "GPT 6.3 Astra"
+
+[[modelPicker.options]]
+model = "gpt-6.2-sol"
+label = "GPT Sol"
+description = "GPT 6.2 Sol"
