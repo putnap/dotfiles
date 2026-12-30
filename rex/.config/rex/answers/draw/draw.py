@@ -9,9 +9,11 @@ HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.realpath(__file__))
 DRAWINGS = f"{HOME}/.cache/claude-answers"
 MERMAID = f"{HOME}/.local/share/claude-answers/mermaid.js"
+# A machine may share its browsers (PLAYWRIGHT_BROWSERS_PATH), in a folder where setup.sh can't add one.
+SHARED = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", f"{HOME}/.cache/ms-playwright")
 BROWSERS = [
+    f"{SHARED}/chromium_headless_shell-*/*/*headless*shell",
     f"{HOME}/Library/Caches/ms-playwright/chromium_headless_shell-*/*/*headless*shell",
-    f"{HOME}/.cache/ms-playwright/chromium_headless_shell-*/*/*headless*shell",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 ]
 # Its sandbox needs rights Linux seldom gives; RULES keep what is drawn from running anything.

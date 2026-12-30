@@ -50,6 +50,11 @@ open_page Linux
 cmp -s "$page" "$(cat "$lab/asked")" || fail "the page is not among that machine's artifacts"
 rm "$lab/bin/uname"
 
+# A browser the machine shares counts, though the home has none.
+shell_folder=$lab/shared/chromium_headless_shell-1/chrome-headless-shell-linux64
+mkdir -p "$shell_folder" "$lab/bare"; touch "$shell_folder/chrome-headless-shell"
+[[ $(HOME=$lab/bare PLAYWRIGHT_BROWSERS_PATH=$lab/shared python3 "$answers/draw/draw.py" --browser) == "$shell_folder/chrome-headless-shell" ]] || fail "the browser the machine shares is not found"
+
 stand_in "$lab/bin/curl" <<< '#!/bin/sh'
 setup() { env HOME="$1" PATH="$lab/bin:$PATH" bash "$answers/draw/setup.sh"; }
 if setup "$lab/fresh" >/dev/null 2>&1; then fail "a wrong Mermaid was taken"; fi
